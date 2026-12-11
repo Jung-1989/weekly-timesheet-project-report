@@ -64,7 +64,7 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫當日工時與工作筆記</div>
+        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫當日工時與工作筆記 · 有填寫的專案會自動帶入下方「持續追蹤」本週清單，並即時更新右側預覽總覽</div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full border-collapse min-w-[900px]">
@@ -83,7 +83,7 @@
             <i data-lucide="clipboard-list" class="w-5 h-5 text-blue-600"></i>
             <h2 class="font-bold text-slate-800 text-base">週報內容填寫 (Weekly Report Builder)</h2>
           </div>
-          <span class="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">即時連動右側預覽與 Excel</span>
+          <span class="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">工時自動帶入追蹤清單 · 即時連動右側預覽與 Excel</span>
         </div>
         <div class="space-y-4">
           <h3 class="font-bold text-sm text-slate-800 bg-slate-100 px-3 py-1.5 rounded-md">1. Project & Operation Summary</h3>
@@ -138,6 +138,7 @@
               <i data-lucide="copy" class="w-3.5 h-3.5"></i> <span id="copyBtnText">複製全文</span>
             </button>
           </div>
+          <div id="overviewPanel" class="mb-4"></div>
           <pre id="reportPreview" class="text-xs leading-relaxed font-mono whitespace-pre-wrap text-slate-200 overflow-y-auto max-h-[780px]"></pre>
         </div>
       </div>
@@ -221,9 +222,10 @@
       { id: 'p6', code: 'RFQ0635', name: 'BBE-Training' },
       { id: 'p7', code: 'RFQ0974', name: 'RFQ-Supa 4K' }
     ];
+    const SUPPORT_PROJECT_NAME = 'Support Project';
     const listCategories = [
       { key: 'pr', title: 'Create PR的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
-      { key: 'sample', title: 'Sample處理的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
+      { key: 'sample', title: 'Sample處理的專案清單 (含 Support Project)', hint: '填寫要求: Project code & Project name，Stage；Support sample 的 Stage 為 Support' },
       { key: 'bom', title: '建BOM 的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
       { key: 'tracking', title: '持續追蹤物料準備及時程的專案清單', hint: '填寫要求: Project code & Project name，Stage' }
     ];
@@ -259,10 +261,123 @@
           sample: { thisWeek: [], nextWeek: [] },
           bom: { thisWeek: [], nextWeek: [] },
           tracking: { thisWeek: [], nextWeek: [] },
+          trackingAutoExcluded: [],
           shortage: '', royalty: '', npi: '', newsku: ''
         };
       }
-      return weeklyReports[wk];
+      const r = weeklyReports[wk];
+      ['pr','sample','bom','tracking'].forEach(k => {
+        if (!r[k]) r[k] = { thisWeek: [], nextWeek: [] };
+        if (!Array.isArray(r[k].thisWeek)) r[k].thisWeek = [];
+        if (!Array.isArray(r[k].nextWeek)) r[k].nextWeek = [];
+      });
+      if (!Array.isArray(r.trackingAutoExcluded)) r.trackingAutoExcluded = [];
+      // Normalize Sample items: Support sample always has Stage = Support
+      ['thisWeek','nextWeek'].forEach(function(pk){
+        (r.sample[pk] || []).forEach(function(item){
+          if (!item) return;
+          var proj = String(item.project || '');
+          var isSupportProj = proj === SUPPORT_PROJECT_NAME || /support/i.test(proj);
+          if (item.isSupport || isSupportProj) {
+            item.isSupport = true;
+            item.stage = 'Support';
+          }
+        });
+      });
+      return r;
+    }
+    function isSupportSampleItem(item) {
+      if (!item) return false;
+      return !!(item.isSupport || item.project === SUPPORT_PROJECT_NAME || /support/i.test(String(item.project || '')) || item.stage === 'Support' && item.isSupport);
+    }
+    function getWeekDates() {
+      const dates = [];
+      for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
+      return dates;
+    }
+    function formatDuration(totalMins) {
+      const h = Math.floor(totalMins / 60); const m = totalMins % 60;
+      return h + 'H ' + String(m).padStart(2, '0') + 'M';
+    }
+    function getTimesheetActivity() {
+      const dates = getWeekDates();
+      const activity = [];
+      projects.forEach(proj => {
+        let totalMins = 0; const comments = []; let activeDays = 0;
+        dates.forEach(d => {
+          const dKey = formatDateKey(d);
+          const entry = timeLogs[proj.id + '_' + dKey] || { hours: 0, minutes: 0, comment: '' };
+          const mins = (entry.hours || 0) * 60 + (entry.minutes || 0);
+          const comment = (entry.comment || '').trim();
+          if (mins > 0 || comment) {
+            activeDays++;
+            totalMins += mins;
+            if (comment) comments.push({ date: d, label: (d.getMonth() + 1) + '/' + d.getDate(), comment: comment, mins: mins });
+          }
+        });
+        if (activeDays > 0) activity.push({ project: proj, fullName: proj.code + ' - ' + proj.name, totalMins: totalMins, comments: comments, activeDays: activeDays });
+      });
+      activity.sort((a, b) => b.totalMins - a.totalMins);
+      return activity;
+    }
+    function syncAutoTracking() {
+      const report = getCurrentReport();
+      const activity = getTimesheetActivity();
+      const activeNames = activity.map(a => a.fullName);
+      const excluded = report.trackingAutoExcluded || [];
+      let changed = false;
+      const before = JSON.stringify(report.tracking.thisWeek);
+      // Remove auto items whose project no longer has any timesheet record this week
+      report.tracking.thisWeek = report.tracking.thisWeek.filter(item => !item.auto || activeNames.indexOf(item.project) !== -1);
+      // Add missing active projects (unless already listed manually or explicitly removed by user)
+      activity.forEach(a => {
+        const already = report.tracking.thisWeek.some(item => item.project === a.fullName);
+        if (!already && excluded.indexOf(a.fullName) === -1) {
+          report.tracking.thisWeek.push({ project: a.fullName, stage: '', auto: true });
+        }
+      });
+      changed = JSON.stringify(report.tracking.thisWeek) !== before;
+      if (changed) {
+        try { localStorage.setItem('webhub_reports', JSON.stringify(weeklyReports)); } catch(e){}
+      }
+      return changed;
+    }
+    function generateOverviewText() {
+      const dates = getWeekDates();
+      const activity = getTimesheetActivity();
+      const totalMins = activity.reduce((s, a) => s + a.totalMins, 0);
+      const range = (dates[0].getMonth() + 1) + '/' + dates[0].getDate() + ' - ' + (dates[6].getMonth() + 1) + '/' + dates[6].getDate() + ' (' + dates[0].getFullYear() + ')';
+      let lines = [];
+      lines.push('本週工時總覽 (Weekly Timesheet Overview)');
+      lines.push('週期：' + range);
+      lines.push('總工時：' + formatDuration(totalMins) + '｜有紀錄專案：' + activity.length + ' / ' + projects.length);
+      if (activity.length === 0) {
+        lines.push('本週尚無工時紀錄 — 在上方 Timesheet 填寫後，這裡會自動彙整。');
+      } else {
+        activity.forEach(a => {
+          lines.push('• ' + a.fullName + '：' + formatDuration(a.totalMins) + '（' + a.activeDays + ' 天有紀錄）');
+          a.comments.forEach(c => { lines.push('  - [' + c.label + '] ' + c.comment); });
+        });
+      }
+      return lines.join('\n');
+    }
+    function renderOverview() {
+      const panel = document.getElementById('overviewPanel');
+      if (!panel) return;
+      const dates = getWeekDates();
+      const activity = getTimesheetActivity();
+      const totalMins = activity.reduce((s, a) => s + a.totalMins, 0);
+      const range = (dates[0].getMonth() + 1) + '/' + dates[0].getDate() + ' - ' + (dates[6].getMonth() + 1) + '/' + dates[6].getDate();
+      let rows = '';
+      if (activity.length === 0) {
+        rows = '<div class="text-xs text-slate-400 py-2">本週尚無工時紀錄。在上方 Timesheet 填寫後，這裡會自動彙整各專案時數與備註。</div>';
+      } else {
+        rows = activity.map(a => {
+          const comments = a.comments.length ? '<div class="mt-1 space-y-0.5">' + a.comments.map(c => '<div class="text-[11px] leading-snug text-slate-400">[' + escapeHtml(c.label) + '] ' + escapeHtml(c.comment) + '</div>').join('') + '</div>' : '';
+          return '<div class="py-2 border-b border-slate-800 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold text-slate-100">' + escapeHtml(a.fullName) + '</span><span class="text-xs font-bold text-emerald-300 whitespace-nowrap">' + formatDuration(a.totalMins) + '</span></div>' + comments + '</div>';
+        }).join('');
+      }
+      panel.innerHTML = '<div class="rounded-lg bg-slate-800/80 border border-slate-700 p-3.5"><div class="flex flex-wrap items-center justify-between gap-2 mb-1"><span class="text-xs font-bold text-slate-100">本週工時總覽 · ' + range + '</span><span class="text-[11px] bg-emerald-500/15 text-emerald-300 px-2 py-0.5 rounded-full font-semibold">總工時 ' + formatDuration(totalMins) + ' · ' + activity.length + ' 個專案</span></div>' + rows + '</div>';
     }
     function saveAll() {
       try {
@@ -322,7 +437,8 @@
       listCategories.forEach(cat => {
         const sectionDiv = document.createElement('div');
         sectionDiv.className = 'border border-slate-200 rounded-lg p-4 space-y-3';
-        sectionDiv.innerHTML = '<div><div class="text-sm font-semibold text-slate-700">• '+cat.title+'</div><div class="text-xs text-slate-400">('+cat.hint+')</div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4">'+renderSubList(cat.key, 'thisWeek', '本週：', report[cat.key].thisWeek)+renderSubList(cat.key, 'nextWeek', '下週：', report[cat.key].nextWeek)+'</div>';
+        const autoNote = cat.key === 'tracking' ? '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">本週在上方 Timesheet 有填工時或備註的專案，會自動帶入「本週」清單（標示「自動帶入」）；Stage 仍可自行填寫，工時清空後會自動移除。</div>' : (cat.key === 'sample' ? '<div class="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">Sample 處理包含 Support Project：下拉選單可直接選「Support Project」，或在任一列點「Support」標記；Support sample 的 Stage 會自動帶入並鎖定為 <b>Support</b>，不用再填 EVT / DVT。</div>' : '');
+        sectionDiv.innerHTML = '<div><div class="text-sm font-semibold text-slate-700">• '+cat.title+'</div><div class="text-xs text-slate-400">('+cat.hint+')</div>'+autoNote+'</div><div class="grid grid-cols-1 md:grid-cols-2 gap-4">'+renderSubList(cat.key, 'thisWeek', '本週：', report[cat.key].thisWeek)+renderSubList(cat.key, 'nextWeek', '下週：', report[cat.key].nextWeek)+'</div>';
         container.appendChild(sectionDiv);
       });
       document.getElementById('field_shortage').value = report.shortage || '';
@@ -333,21 +449,71 @@
     }
     function renderSubList(catKey, periodKey, label, items) {
       let itemsHTML = items.map((item, idx) => {
-        let opts = '<option value="">選擇專案...</option>' + projects.map(p => { const full = p.code+' - '+p.name; return '<option value="'+escapeHtml(full)+'" '+(item.project === full ? 'selected' : '')+'>'+escapeHtml(full)+'</option>'; }).join('');
-        return '<div class="flex items-center gap-1.5 mb-1.5"><select onchange="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'project\', this.value)" class="text-xs border border-slate-300 rounded px-2 py-1.5 bg-white flex-1 min-w-0">'+opts+'</select><input type="text" value="'+escapeHtml(item.stage||'')+'" placeholder="Stage (如 EVT/DVT)" oninput="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'stage\', this.value)" class="text-xs border border-slate-300 rounded px-2 py-1.5 w-28" /><button onclick="removeListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+')" class="text-slate-400 hover:text-red-500 p-1 min-w-[36px] min-h-[36px] flex items-center justify-center"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>';
+        const isSample = catKey === 'sample';
+        const isSupport = isSample && isSupportSampleItem(item);
+        let opts = '<option value="">選擇專案...</option>';
+        if (isSample) {
+          opts += '<option value="'+escapeHtml(SUPPORT_PROJECT_NAME)+'" '+(item.project === SUPPORT_PROJECT_NAME ? 'selected' : '')+'>'+escapeHtml(SUPPORT_PROJECT_NAME)+' (Support sample)</option>';
+        }
+        opts += projects.map(p => { const full = p.code+' - '+p.name; return '<option value="'+escapeHtml(full)+'" '+(item.project === full ? 'selected' : '')+'>'+escapeHtml(full)+'</option>'; }).join('');
+        const autoBadge = item.auto ? '<span class="text-[10px] font-semibold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full whitespace-nowrap" title="由本週 Timesheet 自動帶入">自動帶入</span>' : '';
+        const supportBtn = isSample ? '<button type="button" onclick="toggleSupportSample(\''+periodKey+'\', '+idx+')" title="標記為 Support sample，Stage 自動設為 Support" class="text-[10px] font-bold px-2 py-1 rounded-full whitespace-nowrap border min-h-[28px] '+(isSupport ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-amber-700 border-amber-300 hover:bg-amber-50')+'">Support</button>' : '';
+        const stageField = isSupport
+          ? '<input type="text" value="Support" disabled title="Support sample 的 Stage 固定為 Support" class="text-xs border border-amber-300 bg-amber-50 text-amber-800 font-semibold rounded px-2 py-1.5 w-28" />'
+          : '<input type="text" value="'+escapeHtml(item.stage||'')+'" placeholder="Stage (如 EVT/DVT)" oninput="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'stage\', this.value)" class="text-xs border border-slate-300 rounded px-2 py-1.5 w-28" />';
+        return '<div class="flex flex-wrap items-center gap-1.5 mb-1.5"><select onchange="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'project\', this.value)" class="text-xs border '+(isSupport ? 'border-amber-300 bg-amber-50' : 'border-slate-300 bg-white')+' rounded px-2 py-1.5 flex-1 min-w-[140px]">'+opts+'</select>'+autoBadge+supportBtn+stageField+'<button onclick="removeListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+')" class="text-slate-400 hover:text-red-500 p-1 min-w-[36px] min-h-[36px] flex items-center justify-center"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>';
       }).join('');
       return '<div class="bg-slate-50 p-3 rounded-lg border border-slate-200/70"><div class="flex items-center justify-between mb-2"><span class="text-xs font-bold text-slate-600">'+label+'</span><button onclick="addListItem(\''+catKey+'\', \''+periodKey+'\')" class="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-0.5 min-h-[36px] px-2"><i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> 加入專案</button></div>'+(itemsHTML || '<div class="text-xs text-slate-400 italic py-1">尚無項目</div>')+'</div>';
     }
-    function addListItem(catKey, periodKey) { const report = getCurrentReport(); report[catKey][periodKey].push({ project: '', stage: '' }); saveAll(); renderReportForm(); }
-    function updateListItem(catKey, periodKey, idx, field, value) { const report = getCurrentReport(); if(report[catKey][periodKey][idx]) report[catKey][periodKey][idx][field] = value; saveAll(); }
-    function removeListItem(catKey, periodKey, idx) { const report = getCurrentReport(); report[catKey][periodKey].splice(idx, 1); saveAll(); renderReportForm(); }
+    function addListItem(catKey, periodKey) { const report = getCurrentReport(); report[catKey][periodKey].push({ project: '', stage: '', isSupport: false }); saveAll(); renderReportForm(); }
+    function toggleSupportSample(periodKey, idx) {
+      const report = getCurrentReport();
+      const item = report.sample[periodKey][idx];
+      if (!item) return;
+      if (item.isSupport || item.project === SUPPORT_PROJECT_NAME) {
+        item.isSupport = false;
+        if (item.project === SUPPORT_PROJECT_NAME) item.project = '';
+        if (item.stage === 'Support') item.stage = '';
+      } else {
+        item.isSupport = true;
+        item.stage = 'Support';
+      }
+      saveAll(); renderReportForm();
+    }
+    function updateListItem(catKey, periodKey, idx, field, value) {
+      const report = getCurrentReport();
+      const item = report[catKey][periodKey][idx];
+      if (!item) return;
+      const prevProject = item.project;
+      item[field] = value;
+      if (field === 'project') item.auto = false;
+      if (catKey === 'sample') {
+        if (field === 'project') {
+          if (value === SUPPORT_PROJECT_NAME || /support/i.test(String(value || ''))) {
+            item.isSupport = true;
+            item.stage = 'Support';
+            saveAll(); renderReportForm(); return;
+          }
+          if (prevProject === SUPPORT_PROJECT_NAME) {
+            // Leaving the virtual Support Project clears the forced Support stage
+            item.isSupport = false;
+            if (item.stage === 'Support') item.stage = '';
+            saveAll(); renderReportForm(); return;
+          }
+          if (item.isSupport) item.stage = 'Support';
+        }
+        if (field === 'stage' && item.isSupport) item.stage = 'Support';
+      }
+      saveAll();
+    }
+    function removeListItem(catKey, periodKey, idx) { const report = getCurrentReport(); const removed = report[catKey][periodKey][idx]; if (catKey === 'tracking' && periodKey === 'thisWeek' && removed && removed.auto && removed.project && report.trackingAutoExcluded.indexOf(removed.project) === -1) { report.trackingAutoExcluded.push(removed.project); } report[catKey][periodKey].splice(idx, 1); saveAll(); renderReportForm(); }
     function saveReportField(field, value) { const report = getCurrentReport(); report[field] = value; saveAll(); }
     function formatListItems(items) { if (!items || items.length === 0) return ' 無'; return '\n' + items.map(i => '  - '+(i.project || '(未選專案)')+(i.stage ? '，'+i.stage : '')).join('\n'); }
     function generateReportText() {
       const r = getCurrentReport();
-      return 'Project & Operation Summary\n• Create PR的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.pr.thisWeek)+'\n下週：'+formatListItems(r.pr.nextWeek)+'\n\n• Sample處理的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.sample.thisWeek)+'\n下週：'+formatListItems(r.sample.nextWeek)+'\n\n• 建BOM 的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.bom.thisWeek)+'\n下週：'+formatListItems(r.bom.nextWeek)+'\n\n• 持續追蹤物料準備及時程的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.tracking.thisWeek)+'\n下週：'+formatListItems(r.tracking.nextWeek)+'\n\n• Material Shortage ：(填寫要求: Project code & Project name:列出有問題物料的料號及零件名稱(ex. WiFi IC, CPU, connector… )\n'+(r.shortage || '無')+'\n\n• Royalty Fee : 包含Report or Payment (MPR or MPY)\n'+(r.royalty || '無')+'\n\nProject Highlights\n(分成NPI or New SKU兩類，填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 照成的影響)\n• NPI Projects\n'+(r.npi || '無')+'\n\n• New SKU or EOL control run Projects\n'+(r.newsku || '無');
+      return generateOverviewText()+'\n\n----------------------------------------\n\nProject & Operation Summary\n• Create PR的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.pr.thisWeek)+'\n下週：'+formatListItems(r.pr.nextWeek)+'\n\n• Sample處理的專案清單 (含 Support Project)：(填寫要求: Project code & Project name，Stage；Support sample 的 Stage 為 Support)\n本週：'+formatListItems(r.sample.thisWeek)+'\n下週：'+formatListItems(r.sample.nextWeek)+'\n\n• 建BOM 的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.bom.thisWeek)+'\n下週：'+formatListItems(r.bom.nextWeek)+'\n\n• 持續追蹤物料準備及時程的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.tracking.thisWeek)+'\n下週：'+formatListItems(r.tracking.nextWeek)+'\n\n• Material Shortage ：(填寫要求: Project code & Project name:列出有問題物料的料號及零件名稱(ex. WiFi IC, CPU, connector… )\n'+(r.shortage || '無')+'\n\n• Royalty Fee : 包含Report or Payment (MPR or MPY)\n'+(r.royalty || '無')+'\n\nProject Highlights\n(分成NPI or New SKU兩類，填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 照成的影響)\n• NPI Projects\n'+(r.npi || '無')+'\n\n• New SKU or EOL control run Projects\n'+(r.newsku || '無');
     }
-    function renderPreview() { const el=document.getElementById('reportPreview'); if(el) el.innerText = generateReportText(); }
+    function renderPreview() { const el=document.getElementById('reportPreview'); if(el) el.innerText = generateReportText(); renderOverview(); }
     async function copyFormattedReport() {
       const text = generateReportText();
       try { await navigator.clipboard.writeText(text); } catch(e){
@@ -372,7 +538,18 @@
       const minutes = parseInt(document.getElementById('modalMinutes').value) || 0;
       const comment = document.getElementById('modalComment').value.trim();
       timeLogs[activeCell.projId+'_'+activeCell.dateKey] = { hours, minutes, comment };
-      saveAll(); renderGrid(); closeTimeModal(); showToast('已儲存工時紀錄');
+      // Saving a new entry re-enables auto-tracking for this project this week
+      const savedProj = projects.find(p => p.id === activeCell.projId);
+      if (savedProj) {
+        const report0 = getCurrentReport();
+        const full = savedProj.code + ' - ' + savedProj.name;
+        report0.trackingAutoExcluded = report0.trackingAutoExcluded.filter(n => n !== full);
+      }
+      const wasTracked = getCurrentReport().tracking.thisWeek.some(i => savedProj && i.project === (savedProj.code + ' - ' + savedProj.name));
+      syncAutoTracking();
+      saveAll(); renderGrid(); renderReportForm(); closeTimeModal();
+      const nowTracked = getCurrentReport().tracking.thisWeek.some(i => savedProj && i.project === (savedProj.code + ' - ' + savedProj.name));
+      showToast(nowTracked && !wasTracked ? '已儲存，並自動帶入追蹤清單' : '已儲存工時紀錄');
     }
     function openAddProjectModal() { document.getElementById('newProjCode').value = ''; document.getElementById('newProjName').value = ''; document.getElementById('projError').classList.add('hidden'); document.getElementById('projectModal').classList.remove('hidden'); document.getElementById('projectModal').classList.add('flex'); }
     function closeAddProjectModal() { document.getElementById('projectModal').classList.add('hidden'); document.getElementById('projectModal').classList.remove('flex'); }
@@ -388,14 +565,15 @@
     function doDeleteProject(){ if(!pendingDeleteId) return; projects = projects.filter(p => p.id !== pendingDeleteId); saveAll(); renderAll(); closeConfirm(); showToast('已刪除專案'); }
     function exportToExcel() {
       if (typeof XLSX === 'undefined') { showToast('Excel 元件載入中，請稍後再試'); return; }
+      syncAutoTracking();
       const wb = XLSX.utils.book_new(); const wk = getWeekKey(); const r = getCurrentReport();
       const formatListForExcel = (arr) => arr.length ? arr.map(i => i.project+' ('+i.stage+')').join('\n') : '無';
       const summaryRows = [
         ['區塊 (Section)', '項目 (Category)', '時程 (Timeline)', '填寫內容 (Details)'],
         ['Project & Operation Summary', 'Create PR的專案清單', '本週', formatListForExcel(r.pr.thisWeek)],
         ['Project & Operation Summary', 'Create PR的專案清單', '下週', formatListForExcel(r.pr.nextWeek)],
-        ['Project & Operation Summary', 'Sample處理的專案清單', '本週', formatListForExcel(r.sample.thisWeek)],
-        ['Project & Operation Summary', 'Sample處理的專案清單', '下週', formatListForExcel(r.sample.nextWeek)],
+        ['Project & Operation Summary', 'Sample處理的專案清單 (含 Support Project)', '本週', formatListForExcel(r.sample.thisWeek)],
+        ['Project & Operation Summary', 'Sample處理的專案清單 (含 Support Project)', '下週', formatListForExcel(r.sample.nextWeek)],
         ['Project & Operation Summary', '建BOM 的專案清單', '本週', formatListForExcel(r.bom.thisWeek)],
         ['Project & Operation Summary', '建BOM 的專案清單', '下週', formatListForExcel(r.bom.nextWeek)],
         ['Project & Operation Summary', '持續追蹤物料準備及時程的專案清單', '本週', formatListForExcel(r.tracking.thisWeek)],
@@ -406,6 +584,11 @@
         ['Project Highlights', 'New SKU or EOL control run Projects', 'Issue / ETA / Impact', r.newsku || '無']
       ];
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows); wsSummary['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 18 }, { wch: 65 }]; XLSX.utils.book_append_sheet(wb, wsSummary, 'Weekly Report Summary');
+      const ovActivity = getTimesheetActivity(); const ovTotal = ovActivity.reduce((s, a) => s + a.totalMins, 0);
+      const ovRows = [['本週工時總覽 (Weekly Timesheet Overview)'], ['總工時', formatDuration(ovTotal)], ['有紀錄專案數', ovActivity.length], [], ['Project Code', 'Project Name', 'Total', '有紀錄天數', '本週備註']];
+      ovActivity.forEach(a => { ovRows.push([a.project.code, a.project.name, formatDuration(a.totalMins), a.activeDays, a.comments.map(c => '[' + c.label + '] ' + c.comment).join(' ; ')]); });
+      if (ovActivity.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '']);
+      const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
       const dates = []; for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
       const tsHeader = ['Project Code', 'Project Name', ...dates.map(d => formatDateKey(d)), 'Total Hours', 'Weekly Comments']; const tsRows = [tsHeader];
       projects.forEach(proj => {
@@ -416,7 +599,7 @@
       const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
       XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
     }
-    function renderAll() { renderGrid(); renderReportForm(); renderPreview(); }
+    function renderAll() { syncAutoTracking(); renderGrid(); renderReportForm(); renderPreview(); }
     renderAll();
   </script>
 </body>
