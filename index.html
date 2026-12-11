@@ -28,6 +28,9 @@
     .preview-chip-next { background: #fbbf24; color: #451a03; }
     .preview-item { padding-left: 10px; margin-top: 2px; word-break: break-word; }
     .preview-cat-title { font-weight: 700; color: #f1f5f9; margin-top: 10px; }
+    .cell-card.is-selected { border-color: #2563eb !important; background-color: #dbeafe !important; box-shadow: 0 0 0 2px rgba(37,99,235,.25); }
+    .cell-select { width: 16px; height: 16px; min-height: 16px !important; accent-color: #2563eb; cursor: pointer; flex-shrink: 0; }
+    .row-select-all { width: 15px; height: 15px; min-height: 15px !important; accent-color: #2563eb; cursor: pointer; flex-shrink: 0; }
     @media (max-width: 768px) {
       header .max-w-\[1440px\] { flex-wrap: wrap; height: auto !important; padding-top: 12px; padding-bottom: 12px; gap: 12px; }
     }
@@ -73,9 +76,10 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">每個專案可在 Stage 欄勾選本週階段（EVT / DVT / PVT / MP，可複選，工時彈窗內也可同步勾選）；點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入；上週週報「下週」欄填的專案，切換到本週後會自動變成本週清單，並在 Timesheet 標示為「預計項目」；<span class="text-amber-700 font-semibold">反向連動：</span>在下週的 Timesheet 點專案旁的「標為預計／預計設定」，或在工時彈窗勾選「標示為預計項目」，儲存後會回寫到上一週週報對應清單的「下週」欄位</div>
+        <div class="text-xs text-slate-500">每個專案可在 Stage 欄勾選本週階段（EVT / DVT / PVT / MP，可複選，工時彈窗內也可同步勾選）；點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入；上週週報「下週」欄填的專案，切換到本週後會自動變成本週清單，並在 Timesheet 標示為「預計項目」；<span class="text-amber-700 font-semibold">反向連動：</span>在下週的 Timesheet 點專案旁的「標為預計／預計設定」，或在工時彈窗勾選「標示為預計項目」，儲存後會回寫到上一週週報對應清單的「下週」欄位；<span class="text-blue-700 font-semibold">每列專案全選工作日：</span>每個專案列都有自己的「全選工作日」，勾一次只選那個專案本週週一至週五的格子（週六、週日不含），不會選到其他專案；選好後再按上方「批次填寫已選格子」一次填入相同工時，不用一格一格點；也可同時勾多個專案的全選一起批次填寫，或點每格左上角的方框個別勾選／取消。</div>
       </div>
       <div id="plannedBanner" class="px-4 md:px-6 pt-3 hidden"></div>
+      <div id="selectionBar" class="px-4 md:px-6 pt-3 hidden"></div>
       <div class="overflow-x-auto">
         <table class="w-full border-collapse min-w-[1080px]">
           <thead>
@@ -198,7 +202,8 @@
           </label>
         </div>
       </div>
-      <div class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 space-y-1">
+      <div id="modalBulkHint" class="hidden rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-900 leading-relaxed"></div>
+      <div id="modalPlannedWrap" class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 space-y-1">
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" id="modalPlanned" class="accent-amber-500 w-4 h-4 shrink-0" />
           <span class="text-xs font-semibold text-amber-900">標示為預計項目，並回寫至上一週的下週清單</span>
@@ -233,7 +238,7 @@
         </button>
         <div class="flex gap-2 ml-auto">
           <button onclick="closeTimeModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
-          <button onclick="saveTimeEntry()" class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">儲存紀錄</button>
+          <button id="saveEntryBtn" onclick="saveTimeEntry()" class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">儲存紀錄</button>
         </div>
       </div>
     </div>
@@ -377,6 +382,57 @@
     let currentWeekStart = getSunday(new Date());
     let activeCell = null;
     let pendingDeleteId = null;
+    // 全選工作日：已勾選的格子集合，key 格式為 projId + '|' + dateKey（用 | 避免專案 id 內含底線時拆錯）
+    let selectedCells = new Set(safeParse('webhub_selected_cells', []) || []);
+    let bulkMode = false;
+    function cellSelKey(projId, dateKey) { return projId + '|' + dateKey; }
+    function saveSelectedCells() { try { localStorage.setItem('webhub_selected_cells', JSON.stringify(Array.from(selectedCells))); } catch(e){} }
+    function isWeekdayIndex(idx) { return idx >= 1 && idx <= 5; }
+    function getProjectWeekdayKeys(projId) {
+      const dates = getWeekDates();
+      const keys = [];
+      dates.forEach(function(d, idx){
+        if (!isWeekdayIndex(idx)) return;
+        keys.push(cellSelKey(projId, formatDateKey(d)));
+      });
+      return keys;
+    }
+    function getWeekdayCellKeys() {
+      const keys = [];
+      projects.forEach(function(proj){
+        getProjectWeekdayKeys(proj.id).forEach(function(k){ keys.push(k); });
+      });
+      return keys;
+    }
+    function getCurrentWeekSelectedKeys() {
+      const dates = getWeekDates();
+      const wkKeys = new Set();
+      projects.forEach(function(proj){ dates.forEach(function(d){ wkKeys.add(cellSelKey(proj.id, formatDateKey(d))); }); });
+      return Array.from(selectedCells).filter(function(k){ return wkKeys.has(k); });
+    }
+    function toggleCellSelection(projId, dateKey, checked) {
+      const key = cellSelKey(projId, dateKey);
+      if (checked) selectedCells.add(key); else selectedCells.delete(key);
+      saveSelectedCells();
+      renderGrid();
+    }
+    function toggleProjectWeekdays(projId, checked) {
+      const proj = projects.find(function(p){ return p.id === projId; });
+      const label = proj ? (proj.code + ' - ' + proj.name) : '此專案';
+      const keys = getProjectWeekdayKeys(projId);
+      if (checked) { keys.forEach(function(k){ selectedCells.add(k); }); }
+      else { keys.forEach(function(k){ selectedCells.delete(k); }); }
+      saveSelectedCells();
+      renderGrid();
+      if (checked) showToast('已全選「' + label + '」本週工作日：共 ' + keys.length + ' 格（週一至週五，不含週末）');
+      else showToast('已取消「' + label + '」的工作日全選');
+    }
+    function clearSelection() {
+      getCurrentWeekSelectedKeys().forEach(function(k){ selectedCells.delete(k); });
+      saveSelectedCells();
+      renderGrid();
+      showToast('已清除本週選取');
+    }
 
     function getSunday(d) {
       const date = new Date(d);
@@ -843,10 +899,24 @@
       dates.forEach((d, idx) => {
         const dKey = formatDateKey(d);
         const isToday = dKey === todayKey;
-        headerHTML += '<th class="py-3 px-2 text-center"><span class="inline-block px-2.5 py-1 rounded-md '+(isToday ? 'bg-slate-700 text-white font-bold' : 'text-slate-600')+'">'+daysOfWeek[idx]+' '+d.getDate()+'</span></th>';
+        const wkTag = isWeekdayIndex(idx) ? ' <span class="block text-[9px] font-semibold text-blue-500 mt-0.5">工作日</span>' : '';
+        headerHTML += '<th class="py-3 px-2 text-center"><span class="inline-block px-2.5 py-1 rounded-md '+(isToday ? 'bg-slate-700 text-white font-bold' : 'text-slate-600')+'">'+daysOfWeek[idx]+' '+d.getDate()+'</span>'+wkTag+'</th>';
       });
       headerHTML += '<th class="py-3 px-4 text-center w-24 text-slate-600 font-bold">Total</th>';
       document.getElementById('gridHeader').innerHTML = headerHTML;
+      // 全選改為每列專案各有一個：只選該專案的週一至週五，見下方每列專案名稱欄的 row-select-all（不再有表頭全域全選）
+      // 已選格子操作列：批次填寫 / 清除選取
+      const selBar = document.getElementById('selectionBar');
+      const curWeekSelected = getCurrentWeekSelectedKeys();
+      if (selBar) {
+        if (curWeekSelected.length) {
+          selBar.classList.remove('hidden');
+          selBar.innerHTML = '<div class="flex flex-wrap items-center gap-2 rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5"><span class="text-xs font-bold text-blue-800 bg-blue-200/70 px-2 py-0.5 rounded-full whitespace-nowrap">已選 ' + curWeekSelected.length + ' 格</span><span class="text-xs text-blue-900">已勾選的格子可用同一個工時一次填入，不用逐格點開。</span><span class="flex flex-wrap gap-2 ml-auto"><button type="button" onclick="openBulkTimeModal()" class="text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-full whitespace-nowrap min-h-[32px]">批次填寫已選格子</button><button type="button" onclick="clearSelection()" class="text-xs font-medium bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 px-3 py-1.5 rounded-full whitespace-nowrap min-h-[32px]">清除選取</button></span></div>';
+        } else {
+          selBar.classList.add('hidden');
+          selBar.innerHTML = '';
+        }
+      }
       const plannedMap = getPlannedForCurrentWeek();
       const plannedNamesAll = Object.keys(plannedMap);
       const bannerEl = document.getElementById('plannedBanner');
@@ -876,7 +946,9 @@
           const isPlannedCell = !!plannedMap[rowFullName];
           const plannedCellBadge = (isPlannedCell && !hasData) ? '<div class="mt-1"><span class="text-[9px] font-bold bg-amber-100 text-amber-700 border border-amber-200 rounded-full px-1.5 py-px">預計</span></div>' : '';
           const cellBorderCls = hasData ? 'bg-blue-50/70 border-blue-200' : (isPlannedCell ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50/70 border-slate-200/80');
-          cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+cellBorderCls+' p-2.5 min-h-[5.5rem] flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400"><span class="w-3.5 h-3.5 rounded border '+(hasData ? 'border-blue-500 bg-blue-500/10' : 'border-blue-400')+' inline-block"></span><div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+plannedCellBadge+catBadges+'</div></div></td>';
+          const isCellSelected = selectedCells.has(cellSelKey(proj.id, dKey));
+          const selCheckbox = '<label onclick="event.stopPropagation()" title="勾選此格（批次填寫用）" class="inline-flex items-center cursor-pointer p-0.5 -m-0.5"><input type="checkbox" class="cell-select" '+(isCellSelected ? 'checked' : '')+' onclick="event.stopPropagation()" onchange="toggleCellSelection(\''+proj.id+'\', \''+dKey+'\', this.checked)" /></label>';
+          cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+cellBorderCls+(isCellSelected ? ' is-selected' : '')+' p-2.5 min-h-[5.5rem] flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400">'+selCheckbox+'<div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+(isCellSelected ? '<div class="mt-1"><span class="text-[9px] font-bold bg-blue-600 text-white rounded-full px-1.5 py-px">已選</span></div>' : '')+plannedCellBadge+catBadges+'</div></div></td>';
         });
         const totalH = Math.floor(rowMinutes / 60); const totalM = rowMinutes % 60;
         const projStages = getProjectStageList(proj.id);
@@ -895,9 +967,18 @@
         const plannedBtn = isPlannedRow
           ? '<div class="mt-1.5"><button type="button" onclick="openPlannedModal(\''+proj.id+'\')" class="text-[11px] font-semibold bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1 rounded-full whitespace-nowrap min-h-[28px]">預計設定 · 回寫上週</button></div>'
           : '<div class="mt-1.5"><button type="button" onclick="openPlannedModal(\''+proj.id+'\')" class="text-[11px] font-medium bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 px-2.5 py-1 rounded-full whitespace-nowrap min-h-[28px]">＋ 標為預計（回寫上週下週清單）</button></div>';
-        bodyHTML += '<tr class="' + (isPlannedRow ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-slate-50/50') + '"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-start justify-between gap-2"><div><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span>' + plannedHTML + plannedBtn + '</div><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center shrink-0" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+stageCell+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
+        const projWeekdayKeys = getProjectWeekdayKeys(proj.id);
+        const projWeekdaySelCount = projWeekdayKeys.filter(function(k){ return selectedCells.has(k); }).length;
+        const projAllWeekdaysSelected = projWeekdayKeys.length > 0 && projWeekdaySelCount === projWeekdayKeys.length;
+        const rowSelectAllHTML = '<div class="mt-1.5"><label class="inline-flex items-center gap-1.5 cursor-pointer select-none bg-white border '+(projAllWeekdaysSelected ? 'border-blue-500' : 'border-blue-200')+' rounded-full pl-2.5 pr-3 py-1 hover:border-blue-400 transition" title="只選這個專案本週週一至週五的格子"><input type="checkbox" class="row-select-all" data-sel-count="'+projWeekdaySelCount+'" data-total="'+projWeekdayKeys.length+'" onchange="toggleProjectWeekdays(\''+proj.id+'\', this.checked)" '+(projAllWeekdaysSelected ? 'checked' : '')+' /><span class="text-[11px] font-bold text-blue-700 whitespace-nowrap">全選工作日</span><span class="text-[10px] text-slate-500 font-normal whitespace-nowrap">此專案 Mon–Fri（'+projWeekdaySelCount+' / '+projWeekdayKeys.length+')</span></label></div>';
+        bodyHTML += '<tr class="' + (isPlannedRow ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-slate-50/50') + '"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-start justify-between gap-2"><div><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span>' + rowSelectAllHTML + plannedHTML + plannedBtn + '</div><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center shrink-0" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+stageCell+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
       });
       document.getElementById('gridBody').innerHTML = bodyHTML;
+      document.querySelectorAll('.row-select-all').forEach(function(el){
+        const c = parseInt(el.getAttribute('data-sel-count') || '0', 10);
+        const t = parseInt(el.getAttribute('data-total') || '0', 10);
+        el.indeterminate = c > 0 && c < t;
+      });
       if (window.lucide) lucide.createIcons();
     }
     function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -1092,7 +1173,49 @@
       });
       updateKeywordHint(comment);
     }
+    function setBulkModalUI(isBulk, count) {
+      const bulkHint = document.getElementById('modalBulkHint');
+      const plannedWrap = document.getElementById('modalPlannedWrap');
+      const delBtn = document.getElementById('deleteEntryBtn');
+      const saveBtn = document.getElementById('saveEntryBtn');
+      if (bulkHint) {
+        if (isBulk) { bulkHint.textContent = '批次模式：以下工時、工作類型與備註會一次套用到已勾選的 ' + count + ' 格；Stage 若有勾選，會套用到有選到的每個專案（依本週 × 專案儲存）。原本各格不同的內容會被覆蓋。'; bulkHint.classList.remove('hidden'); }
+        else { bulkHint.classList.add('hidden'); bulkHint.textContent = ''; }
+      }
+      if (plannedWrap) plannedWrap.style.display = isBulk ? 'none' : '';
+      if (delBtn) delBtn.style.display = isBulk ? 'none' : '';
+      if (saveBtn) saveBtn.textContent = isBulk ? ('批次儲存 ' + count + ' 格') : '儲存紀錄';
+    }
+    function openBulkTimeModal() {
+      const keys = getCurrentWeekSelectedKeys();
+      if (!keys.length) { showToast('尚未勾選任何格子，請先勾專案列的「全選工作日」或點格子左上角方框'); return; }
+      bulkMode = true;
+      activeCell = null;
+      // 若已選格子的內容都相同，預填那組內容方便微調；不同則從空白開始
+      let firstEntry = null; let allSame = true;
+      keys.forEach(function(k){
+        const parts = k.split('|');
+        const e = timeLogs[parts[0] + '_' + parts[1]];
+        const norm = e ? JSON.stringify({ h: e.hours || 0, m: e.minutes || 0, c: e.comment || '', t: (e.types || []).slice().sort() }) : JSON.stringify({ h: 0, m: 0, c: '', t: [] });
+        if (firstEntry === null) firstEntry = norm; else if (firstEntry !== norm) allSame = false;
+      });
+      let initEntry = { hours: 0, minutes: 0, comment: '' }; let initTypes = [];
+      if (allSame && firstEntry) { const p = JSON.parse(firstEntry); initEntry = { hours: p.h, minutes: p.m, comment: p.c }; initTypes = p.t; }
+      document.getElementById('modalTitle').innerText = '批次填寫工時（已選 ' + keys.length + ' 格）';
+      document.getElementById('modalHours').value = initEntry.hours || 0;
+      document.getElementById('modalMinutes').value = initEntry.minutes || 0;
+      document.getElementById('modalComment').value = initEntry.comment || '';
+      setModalStageChecks([]);
+      setModalTypeChecks(initTypes);
+      updateKeywordHint(initEntry.comment || '');
+      const plannedElB = document.getElementById('modalPlanned'); if (plannedElB) plannedElB.checked = false;
+      setBulkModalUI(true, keys.length);
+      document.getElementById('timeModal').classList.remove('hidden'); document.getElementById('timeModal').classList.add('flex');
+      if (window.lucide) lucide.createIcons();
+    }
     function openTimeModal(projId, dateKey) {
+      bulkMode = false;
+      setBulkModalUI(false, 0);
       activeCell = { projId, dateKey };
       const proj = projects.find(p => p.id === projId); if(!proj) return;
       const entry = timeLogs[projId+'_'+dateKey] || { hours: 0, minutes: 0, comment: '' };
@@ -1117,7 +1240,7 @@
       if (delBtn) delBtn.disabled = !hasEntry;
       document.getElementById('timeModal').classList.remove('hidden'); document.getElementById('timeModal').classList.add('flex');
     }
-    function closeTimeModal() { document.getElementById('timeModal').classList.add('hidden'); document.getElementById('timeModal').classList.remove('flex'); }
+    function closeTimeModal() { document.getElementById('timeModal').classList.add('hidden'); document.getElementById('timeModal').classList.remove('flex'); bulkMode = false; setBulkModalUI(false, 0); const delBtn2 = document.getElementById('deleteEntryBtn'); if (delBtn2) delBtn2.style.display = ''; const pw = document.getElementById('modalPlannedWrap'); if (pw) pw.style.display = ''; }
     function openDeleteEntryConfirm() {
       if (!activeCell) return;
       const btn = document.getElementById('deleteEntryBtn');
@@ -1145,6 +1268,53 @@
       showToast('已刪除該日工時紀錄，並清除本週 Stage 勾選');
     }
     function saveTimeEntry() {
+      if (bulkMode) {
+        const keys = getCurrentWeekSelectedKeys();
+        if (!keys.length) { closeTimeModal(); showToast('尚未勾選任何格子'); return; }
+        const bHours = parseInt(document.getElementById('modalHours').value) || 0;
+        const bMinutes = parseInt(document.getElementById('modalMinutes').value) || 0;
+        const bComment = document.getElementById('modalComment').value.trim();
+        const bSelected = [];
+        WORK_TYPES.forEach(function(t){ const el = document.getElementById('type_' + t.key); if (el && el.checked) bSelected.push(t.key); });
+        const bSet = new Set(bSelected);
+        detectCategoriesFromComment(bComment).forEach(function(k){ bSet.add(k); });
+        const bTypes = Array.from(bSet);
+        const bStages = getModalStageChecks();
+        const touchedProjIds = new Set();
+        keys.forEach(function(k){
+          const parts = k.split('|');
+          const pid = parts[0]; const dk = parts[1];
+          if (!pid || !dk) return;
+          timeLogs[pid + '_' + dk] = { hours: bHours, minutes: bMinutes, comment: bComment, types: bTypes.slice() };
+          touchedProjIds.add(pid);
+        });
+        // Stage：只有在批次彈窗有勾選 Stage 時，才套用到有選到的專案，避免誤清掉原本的 Stage
+        if (bStages.length) {
+          touchedProjIds.forEach(function(pid){
+            // Stage 是依目前顯示週次儲存；已選格子都屬本週，直接套用
+            setProjectStageList(pid, bStages);
+          });
+        }
+        // 讓有選到類型的專案重新啟用自動帶入
+        const reportB = getCurrentReport();
+        touchedProjIds.forEach(function(pid){
+          const proj = projects.find(function(p){ return p.id === pid; });
+          if (!proj) return;
+          const fn = proj.code + ' - ' + proj.name;
+          bTypes.forEach(function(ck){
+            const ek = ck + 'AutoExcluded';
+            if (Array.isArray(reportB[ek])) reportB[ek] = reportB[ek].filter(function(n){ return n !== fn; });
+          });
+        });
+        const filledCount = keys.length;
+        keys.forEach(function(k){ selectedCells.delete(k); });
+        saveSelectedCells();
+        syncAutoCategories();
+        ensureCarryForward();
+        saveAll(); renderGrid(); renderReportForm(); closeTimeModal();
+        showToast('已批次填入 ' + filledCount + ' 格工時' + (bTypes.length ? '，並依工作類型／關鍵字自動帶入對應清單' : ''));
+        return;
+      }
       if (!activeCell) return;
       const hours = parseInt(document.getElementById('modalHours').value) || 0;
       const minutes = parseInt(document.getElementById('modalMinutes').value) || 0;
