@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Weekly Timesheet & Project Report Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { overflow-x: hidden; max-width: 100%; width: 100%; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", sans-serif; background-color: #f8fafc; margin: 0; }
+    .cell-card { transition: all 0.15s ease; }
+    .cell-card:hover { border-color: #60a5fa; background-color: #eff6ff; }
+    button, select, input:not([type="checkbox"]) { min-height: 36px; }
+    body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+    pre { white-space: pre-wrap !important; word-break: break-word; overflow-wrap: anywhere; max-width: 100%; }
+    table { max-width: 100%; }
+    .overflow-x-auto { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100vw; }
+    main, section, div { max-width: 100%; }
+    @media (max-width: 768px) {
+      header .max-w-\[1440px\] { flex-wrap: wrap; height: auto !important; padding-top: 12px; padding-bottom: 12px; gap: 12px; }
+    }
+  </style>
+</head>
+<body class="text-slate-700">
+
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-[1440px] mx-auto px-4 md:px-6 min-h-16 flex flex-wrap items-center justify-between gap-3 py-2">
+      <div class="flex items-center gap-3">
+        <div class="bg-blue-600 text-white p-2 rounded-lg">
+          <i data-lucide="calendar-clock" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-lg text-slate-800 leading-tight">Project & Timesheet WebHub</h1>
+          <p class="text-xs text-slate-400">工時紀錄與週報自動彙整系統</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="flex items-center bg-slate-100 rounded-lg p-1 border border-slate-200">
+          <button onclick="changeWeek(-7)" class="p-1.5 hover:bg-white rounded-md text-slate-600 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="上一週">
+            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+          </button>
+          <span id="weekRangeLabel" class="px-3 text-sm font-medium text-slate-700 min-w-[150px] text-center"></span>
+          <button onclick="changeWeek(7)" class="p-1.5 hover:bg-white rounded-md text-slate-600 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="下一週">
+            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <button onclick="openAddProjectModal()" class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition">
+          <i data-lucide="folder-plus" class="w-4 h-4"></i> 新增專案
+        </button>
+        <button onclick="exportToExcel()" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> 匯出 Excel
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1440px] mx-auto px-4 md:px-6 py-6 space-y-8">
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-4 md:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60">
+        <div class="flex items-center gap-2">
+          <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
+          <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
+        </div>
+        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫當日工時與工作筆記</div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full border-collapse min-w-[900px]">
+          <thead>
+            <tr id="gridHeader" class="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-white"></tr>
+          </thead>
+          <tbody id="gridBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-sm p-5 md:p-6 space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
+          <div class="flex items-center gap-2">
+            <i data-lucide="clipboard-list" class="w-5 h-5 text-blue-600"></i>
+            <h2 class="font-bold text-slate-800 text-base">週報內容填寫 (Weekly Report Builder)</h2>
+          </div>
+          <span class="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">即時連動右側預覽與 Excel</span>
+        </div>
+        <div class="space-y-4">
+          <h3 class="font-bold text-sm text-slate-800 bg-slate-100 px-3 py-1.5 rounded-md">1. Project & Operation Summary</h3>
+          <div id="dynamicListSections" class="space-y-4"></div>
+          <div class="border border-slate-200 rounded-lg p-4 space-y-2">
+            <label class="block text-sm font-semibold text-slate-700">
+              • Material Shortage
+              <span class="block text-xs font-normal text-slate-400">填寫要求: Project code & Project name: 列出有問題物料的料號及零件名稱 (ex. WiFi IC, CPU, connector…)</span>
+            </label>
+            <textarea id="field_shortage" rows="2" oninput="saveReportField('shortage', this.value)"
+              placeholder="例如：N968 - Polaris: 12-3456-00 (WiFi IC) 缺料確認中..."
+              class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-4 space-y-2">
+            <label class="block text-sm font-semibold text-slate-700">
+              • Royalty Fee
+              <span class="block text-xs font-normal text-slate-400">包含 Report or Payment (MPR or MPY)</span>
+            </label>
+            <textarea id="field_royalty" rows="2" oninput="saveReportField('royalty', this.value)"
+              placeholder="例如：Q4 MPR Report 提交完成 / MPY Payment 簽核中..."
+              class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
+          </div>
+        </div>
+        <div class="space-y-4 pt-2">
+          <h3 class="font-bold text-sm text-slate-800 bg-slate-100 px-3 py-1.5 rounded-md">
+            2. Project Highlights
+            <span class="block text-xs font-normal text-slate-500 mt-0.5">填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 造成的影響</span>
+          </h3>
+          <div class="border border-slate-200 rounded-lg p-4 space-y-2">
+            <label class="block text-sm font-semibold text-slate-700">• NPI Projects</label>
+            <textarea id="field_npi" rows="3" oninput="saveReportField('npi', this.value)"
+              placeholder="例如：N968 - Polaris: Main Board Connector 交期延遲 (ETD 12/20)，影響 EVT 試產排程延後 3 天。"
+              class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-4 space-y-2">
+            <label class="block text-sm font-semibold text-slate-700">• New SKU or EOL control run Projects</label>
+            <textarea id="field_newsku" rows="3" oninput="saveReportField('newsku', this.value)"
+              placeholder="例如：N742 - OYAMA: 舊料號 EOL 替代料驗證中 (ETA 12/18)，目前庫存可支應至月底。"
+              class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 bg-slate-900 text-slate-100 rounded-xl shadow-sm p-5 md:p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-700 pb-4 mb-4">
+            <div class="flex items-center gap-2">
+              <i data-lucide="file-text" class="w-4 h-4 text-emerald-400"></i>
+              <h3 class="font-semibold text-sm">格式化週報預覽 (可直接複製貼上)</h3>
+            </div>
+            <button onclick="copyFormattedReport()" class="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-xs px-3 py-1.5 rounded-md transition">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i> <span id="copyBtnText">複製全文</span>
+            </button>
+          </div>
+          <pre id="reportPreview" class="text-xs leading-relaxed font-mono whitespace-pre-wrap text-slate-200 overflow-y-auto max-h-[780px]"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="timeModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h3 class="font-bold text-slate-800" id="modalTitle">紀錄工時與工作內容</h3>
+        <button onclick="closeTimeModal()" class="text-slate-400 hover:text-slate-600 min-w-[36px] min-h-[36px] flex items-center justify-center"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">小時 (Hours)</label>
+          <input type="number" id="modalHours" min="0" max="24" class="w-full border rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">分鐘 (Minutes)</label>
+          <select id="modalMinutes" class="w-full border rounded-lg px-3 py-2 text-sm">
+            <option value="0">0 分鐘</option>
+            <option value="15">15 分鐘</option>
+            <option value="30">30 分鐘</option>
+            <option value="45">45 分鐘</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">工作備註 / 進度說明 (Comment)</label>
+        <textarea id="modalComment" rows="3" placeholder="輸入當日處理事項（例如：Create PR、追蹤 Connector 交期...）" class="w-full border rounded-lg p-2.5 text-sm"></textarea>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeTimeModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
+        <button onclick="saveTimeEntry()" class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">儲存紀錄</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="projectModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h3 class="font-bold text-slate-800">新增專案 (Project)</h3>
+        <button onclick="closeAddProjectModal()" class="text-slate-400 hover:text-slate-600 min-w-[36px] min-h-[36px] flex items-center justify-center"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="projError" class="hidden text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2"></div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Project Code</label>
+        <input type="text" id="newProjCode" placeholder="例如：N988" class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Project Name</label>
+        <input type="text" id="newProjName" placeholder="例如：Titan Pro" class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeAddProjectModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
+        <button onclick="addNewProject()" class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">新增</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirmModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-[60] p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-sm p-6 space-y-4">
+      <h3 class="font-bold text-slate-800">刪除專案</h3>
+      <p class="text-sm text-slate-600" id="confirmText">確定要刪除此專案嗎？</p>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeConfirm()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
+        <button onclick="doDeleteProject()" class="px-4 py-2 text-sm bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium">刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-6 z-[70] hidden bg-slate-900 text-white text-sm px-4 py-2.5 rounded-full shadow-lg"></div>
+
+  <script>
+    const defaultProjects = [
+      { id: 'p1', code: 'N689', name: 'Chopin CDR' },
+      { id: 'p2', code: 'N742', name: 'OYAMA' },
+      { id: 'p3', code: 'N867', name: 'AIO Thor' },
+      { id: 'p4', code: 'N947', name: 'Dubai' },
+      { id: 'p5', code: 'N968', name: 'Polaris' },
+      { id: 'p6', code: 'RFQ0635', name: 'BBE-Training' },
+      { id: 'p7', code: 'RFQ0974', name: 'RFQ-Supa 4K' }
+    ];
+    const listCategories = [
+      { key: 'pr', title: 'Create PR的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
+      { key: 'sample', title: 'Sample處理的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
+      { key: 'bom', title: '建BOM 的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
+      { key: 'tracking', title: '持續追蹤物料準備及時程的專案清單', hint: '填寫要求: Project code & Project name，Stage' }
+    ];
+    function safeParse(key, fallback) {
+      try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch(e){ return fallback; }
+    }
+    let projects = safeParse('webhub_projects', null) || JSON.parse(JSON.stringify(defaultProjects));
+    let timeLogs = safeParse('webhub_timelogs', {}) || {};
+    let weeklyReports = safeParse('webhub_reports', {}) || {};
+    let currentWeekStart = getSunday(new Date());
+    let activeCell = null;
+    let pendingDeleteId = null;
+
+    function getSunday(d) {
+      const date = new Date(d);
+      const day = date.getDay();
+      date.setDate(date.getDate() - day);
+      date.setHours(0, 0, 0, 0);
+      return date;
+    }
+    function formatDateKey(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth()+1).padStart(2,'0');
+      const d = String(date.getDate()).padStart(2,'0');
+      return y+'-'+m+'-'+d;
+    }
+    function getWeekKey() { return formatDateKey(currentWeekStart); }
+    function getCurrentReport() {
+      const wk = getWeekKey();
+      if (!weeklyReports[wk]) {
+        weeklyReports[wk] = {
+          pr: { thisWeek: [], nextWeek: [] },
+          sample: { thisWeek: [], nextWeek: [] },
+          bom: { thisWeek: [], nextWeek: [] },
+          tracking: { thisWeek: [], nextWeek: [] },
+          shortage: '', royalty: '', npi: '', newsku: ''
+        };
+      }
+      return weeklyReports[wk];
+    }
+    function saveAll() {
+      try {
+        localStorage.setItem('webhub_projects', JSON.stringify(projects));
+        localStorage.setItem('webhub_timelogs', JSON.stringify(timeLogs));
+        localStorage.setItem('webhub_reports', JSON.stringify(weeklyReports));
+      } catch(e){}
+      renderPreview();
+    }
+    function changeWeek(days) {
+      currentWeekStart.setDate(currentWeekStart.getDate() + days);
+      renderAll();
+    }
+    function showToast(msg){
+      const t=document.getElementById('toast'); t.textContent=msg; t.classList.remove('hidden');
+      setTimeout(()=>t.classList.add('hidden'),2200);
+    }
+    function renderGrid() {
+      const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const todayKey = formatDateKey(new Date());
+      const dates = [];
+      for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
+      document.getElementById('weekRangeLabel').innerText =
+        (dates[0].getMonth() + 1)+'/'+dates[0].getDate()+' - '+(dates[6].getMonth() + 1)+'/'+dates[6].getDate()+' ('+dates[0].getFullYear()+')';
+      let headerHTML = '<th class="py-3.5 px-5 text-left w-56 text-slate-600 font-bold">Project Code & Name</th>';
+      dates.forEach((d, idx) => {
+        const dKey = formatDateKey(d);
+        const isToday = dKey === todayKey;
+        headerHTML += '<th class="py-3 px-2 text-center"><span class="inline-block px-2.5 py-1 rounded-md '+(isToday ? 'bg-slate-700 text-white font-bold' : 'text-slate-600')+'">'+daysOfWeek[idx]+' '+d.getDate()+'</span></th>';
+      });
+      headerHTML += '<th class="py-3 px-4 text-center w-24 text-slate-600 font-bold">Total</th>';
+      document.getElementById('gridHeader').innerHTML = headerHTML;
+      let bodyHTML = '';
+      projects.forEach(proj => {
+        let rowMinutes = 0; let cellsHTML = '';
+        dates.forEach(d => {
+          const dKey = formatDateKey(d);
+          const logKey = proj.id+'_'+dKey;
+          const entry = timeLogs[logKey] || { hours: 0, minutes: 0, comment: '' };
+          const totalMins = (entry.hours || 0) * 60 + (entry.minutes || 0);
+          rowMinutes += totalMins;
+          const hasData = totalMins > 0 || (entry.comment && entry.comment.trim() !== '');
+          const timeText = totalMins > 0 ? entry.hours+'H '+entry.minutes+'M' : '';
+          cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+(hasData ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50/70 border-slate-200/80')+' p-2.5 h-20 flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400"><span class="w-3.5 h-3.5 rounded border '+(hasData ? 'border-blue-500 bg-blue-500/10' : 'border-blue-400')+' inline-block"></span><div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+'</div></div></td>';
+        });
+        const totalH = Math.floor(rowMinutes / 60); const totalM = rowMinutes % 60;
+        bodyHTML += '<tr class="hover:bg-slate-50/50"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-center justify-between gap-2"><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
+      });
+      document.getElementById('gridBody').innerHTML = bodyHTML;
+      if (window.lucide) lucide.createIcons();
+    }
+    function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+    function renderReportForm() {
+      const report = getCurrentReport();
+      const container = document.getElementById('dynamicListSections');
+      container.innerHTML = '';
+      listCategories.forEach(cat => {
+        const sectionDiv = document.createElement('div');
+        sectionDiv.className = 'border border-slate-200 rounded-lg p-4 space-y-3';
+        sectionDiv.innerHTML = '<div><div class="text-sm font-semibold text-slate-700">• '+cat.title+'</div><div class="text-xs text-slate-400">('+cat.hint+')</div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-4">'+renderSubList(cat.key, 'thisWeek', '本週：', report[cat.key].thisWeek)+renderSubList(cat.key, 'nextWeek', '下週：', report[cat.key].nextWeek)+'</div>';
+        container.appendChild(sectionDiv);
+      });
+      document.getElementById('field_shortage').value = report.shortage || '';
+      document.getElementById('field_royalty').value = report.royalty || '';
+      document.getElementById('field_npi').value = report.npi || '';
+      document.getElementById('field_newsku').value = report.newsku || '';
+      if (window.lucide) lucide.createIcons();
+    }
+    function renderSubList(catKey, periodKey, label, items) {
+      let itemsHTML = items.map((item, idx) => {
+        let opts = '<option value="">選擇專案...</option>' + projects.map(p => { const full = p.code+' - '+p.name; return '<option value="'+escapeHtml(full)+'" '+(item.project === full ? 'selected' : '')+'>'+escapeHtml(full)+'</option>'; }).join('');
+        return '<div class="flex items-center gap-1.5 mb-1.5"><select onchange="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'project\', this.value)" class="text-xs border border-slate-300 rounded px-2 py-1.5 bg-white flex-1 min-w-0">'+opts+'</select><input type="text" value="'+escapeHtml(item.stage||'')+'" placeholder="Stage (如 EVT/DVT)" oninput="updateListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+', \'stage\', this.value)" class="text-xs border border-slate-300 rounded px-2 py-1.5 w-28" /><button onclick="removeListItem(\''+catKey+'\', \''+periodKey+'\', '+idx+')" class="text-slate-400 hover:text-red-500 p-1 min-w-[36px] min-h-[36px] flex items-center justify-center"><i data-lucide="x" class="w-3.5 h-3.5"></i></button></div>';
+      }).join('');
+      return '<div class="bg-slate-50 p-3 rounded-lg border border-slate-200/70"><div class="flex items-center justify-between mb-2"><span class="text-xs font-bold text-slate-600">'+label+'</span><button onclick="addListItem(\''+catKey+'\', \''+periodKey+'\')" class="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-0.5 min-h-[36px] px-2"><i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> 加入專案</button></div>'+(itemsHTML || '<div class="text-xs text-slate-400 italic py-1">尚無項目</div>')+'</div>';
+    }
+    function addListItem(catKey, periodKey) { const report = getCurrentReport(); report[catKey][periodKey].push({ project: '', stage: '' }); saveAll(); renderReportForm(); }
+    function updateListItem(catKey, periodKey, idx, field, value) { const report = getCurrentReport(); if(report[catKey][periodKey][idx]) report[catKey][periodKey][idx][field] = value; saveAll(); }
+    function removeListItem(catKey, periodKey, idx) { const report = getCurrentReport(); report[catKey][periodKey].splice(idx, 1); saveAll(); renderReportForm(); }
+    function saveReportField(field, value) { const report = getCurrentReport(); report[field] = value; saveAll(); }
+    function formatListItems(items) { if (!items || items.length === 0) return ' 無'; return '\n' + items.map(i => '  - '+(i.project || '(未選專案)')+(i.stage ? '，'+i.stage : '')).join('\n'); }
+    function generateReportText() {
+      const r = getCurrentReport();
+      return 'Project & Operation Summary\n• Create PR的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.pr.thisWeek)+'\n下週：'+formatListItems(r.pr.nextWeek)+'\n\n• Sample處理的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.sample.thisWeek)+'\n下週：'+formatListItems(r.sample.nextWeek)+'\n\n• 建BOM 的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.bom.thisWeek)+'\n下週：'+formatListItems(r.bom.nextWeek)+'\n\n• 持續追蹤物料準備及時程的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.tracking.thisWeek)+'\n下週：'+formatListItems(r.tracking.nextWeek)+'\n\n• Material Shortage ：(填寫要求: Project code & Project name:列出有問題物料的料號及零件名稱(ex. WiFi IC, CPU, connector… )\n'+(r.shortage || '無')+'\n\n• Royalty Fee : 包含Report or Payment (MPR or MPY)\n'+(r.royalty || '無')+'\n\nProject Highlights\n(分成NPI or New SKU兩類，填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 照成的影響)\n• NPI Projects\n'+(r.npi || '無')+'\n\n• New SKU or EOL control run Projects\n'+(r.newsku || '無');
+    }
+    function renderPreview() { const el=document.getElementById('reportPreview'); if(el) el.innerText = generateReportText(); }
+    async function copyFormattedReport() {
+      const text = generateReportText();
+      try { await navigator.clipboard.writeText(text); } catch(e){
+        const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy');}catch(_){} ta.remove();
+      }
+      const btn = document.getElementById('copyBtnText'); btn.innerText = '已複製！'; setTimeout(() => btn.innerText = '複製全文', 2000);
+    }
+    function openTimeModal(projId, dateKey) {
+      activeCell = { projId, dateKey };
+      const proj = projects.find(p => p.id === projId); if(!proj) return;
+      const entry = timeLogs[projId+'_'+dateKey] || { hours: 0, minutes: 0, comment: '' };
+      document.getElementById('modalTitle').innerText = proj.code+' - '+proj.name+' ('+dateKey+')';
+      document.getElementById('modalHours').value = entry.hours || 0;
+      document.getElementById('modalMinutes').value = entry.minutes || 0;
+      document.getElementById('modalComment').value = entry.comment || '';
+      document.getElementById('timeModal').classList.remove('hidden'); document.getElementById('timeModal').classList.add('flex');
+    }
+    function closeTimeModal() { document.getElementById('timeModal').classList.add('hidden'); document.getElementById('timeModal').classList.remove('flex'); }
+    function saveTimeEntry() {
+      if (!activeCell) return;
+      const hours = parseInt(document.getElementById('modalHours').value) || 0;
+      const minutes = parseInt(document.getElementById('modalMinutes').value) || 0;
+      const comment = document.getElementById('modalComment').value.trim();
+      timeLogs[activeCell.projId+'_'+activeCell.dateKey] = { hours, minutes, comment };
+      saveAll(); renderGrid(); closeTimeModal(); showToast('已儲存工時紀錄');
+    }
+    function openAddProjectModal() { document.getElementById('newProjCode').value = ''; document.getElementById('newProjName').value = ''; document.getElementById('projError').classList.add('hidden'); document.getElementById('projectModal').classList.remove('hidden'); document.getElementById('projectModal').classList.add('flex'); }
+    function closeAddProjectModal() { document.getElementById('projectModal').classList.add('hidden'); document.getElementById('projectModal').classList.remove('flex'); }
+    function addNewProject() {
+      const code = document.getElementById('newProjCode').value.trim();
+      const name = document.getElementById('newProjName').value.trim();
+      const err=document.getElementById('projError');
+      if (!code || !name) { err.textContent='請輸入 Project Code 與 Project Name'; err.classList.remove('hidden'); return; }
+      projects.push({ id: 'p_' + Date.now(), code, name }); saveAll(); renderAll(); closeAddProjectModal(); showToast('已新增專案 '+code);
+    }
+    function deleteProject(id) { pendingDeleteId=id; const p=projects.find(x=>x.id===id); document.getElementById('confirmText').textContent='確定要刪除「'+(p? p.code+' - '+p.name : '')+'」嗎？此操作無法復原。'; document.getElementById('confirmModal').classList.remove('hidden'); document.getElementById('confirmModal').classList.add('flex'); }
+    function closeConfirm(){ document.getElementById('confirmModal').classList.add('hidden'); document.getElementById('confirmModal').classList.remove('flex'); pendingDeleteId=null; }
+    function doDeleteProject(){ if(!pendingDeleteId) return; projects = projects.filter(p => p.id !== pendingDeleteId); saveAll(); renderAll(); closeConfirm(); showToast('已刪除專案'); }
+    function exportToExcel() {
+      if (typeof XLSX === 'undefined') { showToast('Excel 元件載入中，請稍後再試'); return; }
+      const wb = XLSX.utils.book_new(); const wk = getWeekKey(); const r = getCurrentReport();
+      const formatListForExcel = (arr) => arr.length ? arr.map(i => i.project+' ('+i.stage+')').join('\n') : '無';
+      const summaryRows = [
+        ['區塊 (Section)', '項目 (Category)', '時程 (Timeline)', '填寫內容 (Details)'],
+        ['Project & Operation Summary', 'Create PR的專案清單', '本週', formatListForExcel(r.pr.thisWeek)],
+        ['Project & Operation Summary', 'Create PR的專案清單', '下週', formatListForExcel(r.pr.nextWeek)],
+        ['Project & Operation Summary', 'Sample處理的專案清單', '本週', formatListForExcel(r.sample.thisWeek)],
+        ['Project & Operation Summary', 'Sample處理的專案清單', '下週', formatListForExcel(r.sample.nextWeek)],
+        ['Project & Operation Summary', '建BOM 的專案清單', '本週', formatListForExcel(r.bom.thisWeek)],
+        ['Project & Operation Summary', '建BOM 的專案清單', '下週', formatListForExcel(r.bom.nextWeek)],
+        ['Project & Operation Summary', '持續追蹤物料準備及時程的專案清單', '本週', formatListForExcel(r.tracking.thisWeek)],
+        ['Project & Operation Summary', '持續追蹤物料準備及時程的專案清單', '下週', formatListForExcel(r.tracking.nextWeek)],
+        ['Project & Operation Summary', 'Material Shortage', '本週狀態', r.shortage || '無'],
+        ['Project & Operation Summary', 'Royalty Fee (MPR / MPY)', '本週狀態', r.royalty || '無'],
+        ['Project Highlights', 'NPI Projects', 'Issue / ETA / Impact', r.npi || '無'],
+        ['Project Highlights', 'New SKU or EOL control run Projects', 'Issue / ETA / Impact', r.newsku || '無']
+      ];
+      const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows); wsSummary['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 18 }, { wch: 65 }]; XLSX.utils.book_append_sheet(wb, wsSummary, 'Weekly Report Summary');
+      const dates = []; for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
+      const tsHeader = ['Project Code', 'Project Name', ...dates.map(d => formatDateKey(d)), 'Total Hours', 'Weekly Comments']; const tsRows = [tsHeader];
+      projects.forEach(proj => {
+        let totalMins = 0; let comments = [];
+        const dayCells = dates.map(d => { const dKey = formatDateKey(d); const entry = timeLogs[proj.id+'_'+dKey] || { hours: 0, minutes: 0, comment: '' }; const mins = (entry.hours || 0) * 60 + (entry.minutes || 0); totalMins += mins; if (entry.comment) comments.push('['+(d.getMonth() + 1)+'/'+d.getDate()+'] '+entry.comment); return Number((mins / 60).toFixed(2)); });
+        tsRows.push([proj.code, proj.name, ...dayCells, Number((totalMins / 60).toFixed(2)), comments.join(' ; ')]);
+      });
+      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
+      XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
+    }
+    function renderAll() { renderGrid(); renderReportForm(); renderPreview(); }
+    renderAll();
+  </script>
+</body>
+</html>
