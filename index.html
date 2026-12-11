@@ -64,7 +64,7 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫當日工時與工作筆記 · 有填寫的專案會自動帶入下方「持續追蹤」本週清單，並即時更新右側預覽總覽</div>
+        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 追蹤），備註寫到 PR、BOM、Sample、樣品、追蹤等關鍵字也會自動帶入下方對應清單</div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full border-collapse min-w-[900px]">
@@ -83,7 +83,7 @@
             <i data-lucide="clipboard-list" class="w-5 h-5 text-blue-600"></i>
             <h2 class="font-bold text-slate-800 text-base">週報內容填寫 (Weekly Report Builder)</h2>
           </div>
-          <span class="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">工時自動帶入追蹤清單 · 即時連動右側預覽與 Excel</span>
+          <span class="text-xs bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-medium">工作類型 / 關鍵字自動帶入 PR・BOM・Sample・追蹤清單 · 即時連動預覽與 Excel</span>
         </div>
         <div class="space-y-4">
           <h3 class="font-bold text-sm text-slate-800 bg-slate-100 px-3 py-1.5 rounded-md">1. Project & Operation Summary</h3>
@@ -167,8 +167,27 @@
         </div>
       </div>
       <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">工作類型 (Work Type) <span class="font-normal text-slate-400">可複選，存檔後自動帶入下方對應清單的「本週」</span></label>
+        <div class="flex flex-wrap gap-2" id="modalWorkTypes">
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
+            <input type="checkbox" id="type_pr" value="pr" class="accent-blue-600 w-3.5 h-3.5" /> Create PR
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
+            <input type="checkbox" id="type_bom" value="bom" class="accent-blue-600 w-3.5 h-3.5" /> 建 BOM
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
+            <input type="checkbox" id="type_sample" value="sample" class="accent-blue-600 w-3.5 h-3.5" /> Sample 處理
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
+            <input type="checkbox" id="type_tracking" value="tracking" class="accent-blue-600 w-3.5 h-3.5" /> 持續追蹤
+          </label>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-1.5">備註含 Support + Sample（或樣品）關鍵字時，Sample 清單該列會自動標記 Support、Stage 鎖定為 Support。</p>
+      </div>
+      <div>
         <label class="block text-xs font-semibold text-slate-600 mb-1">工作備註 / 進度說明 (Comment)</label>
-        <textarea id="modalComment" rows="3" placeholder="輸入當日處理事項（例如：Create PR、追蹤 Connector 交期...）" class="w-full border rounded-lg p-2.5 text-sm"></textarea>
+        <textarea id="modalComment" rows="3" oninput="onModalCommentInput()" placeholder="輸入當日處理事項（例如：Create PR、建 BOM、處理 Sample、追蹤 Connector 交期...）" class="w-full border rounded-lg p-2.5 text-sm"></textarea>
+        <div id="modalKeywordHint" class="hidden mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5"></div>
       </div>
       <div class="flex justify-end gap-2 pt-2">
         <button onclick="closeTimeModal()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
@@ -229,6 +248,36 @@
       { key: 'bom', title: '建BOM 的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
       { key: 'tracking', title: '持續追蹤物料準備及時程的專案清單', hint: '填寫要求: Project code & Project name，Stage' }
     ];
+    const WORK_TYPES = [
+      { key: 'pr', label: 'Create PR', short: 'PR' },
+      { key: 'bom', label: '建 BOM', short: 'BOM' },
+      { key: 'sample', label: 'Sample 處理', short: 'Sample' },
+      { key: 'tracking', label: '持續追蹤', short: '追蹤' }
+    ];
+    function detectCategoriesFromComment(comment) {
+      const text = String(comment || '');
+      const lower = text.toLowerCase();
+      const cats = [];
+      if (/\bpr\b/.test(lower) || text.indexOf('請購') !== -1 || text.indexOf('PR單') !== -1 || text.indexOf('開單') !== -1) cats.push('pr');
+      if (/\bbom\b/.test(lower) || text.indexOf('物料清單') !== -1) cats.push('bom');
+      if (/\bsample\b/.test(lower) || text.indexOf('樣品') !== -1 || text.indexOf('送樣') !== -1) cats.push('sample');
+      if (/\btracking\b/.test(lower) || /\bfollow[\s-]?up\b/.test(lower) || /\beta\b/.test(lower) || /\betd\b/.test(lower) || text.indexOf('追蹤') !== -1 || text.indexOf('跟催') !== -1 || text.indexOf('交期') !== -1 || text.indexOf('物料準備') !== -1 || text.indexOf('時程') !== -1) cats.push('tracking');
+      return cats;
+    }
+    function detectSupportKeyword(comment) {
+      const text = String(comment || '');
+      return /\bsupport\b/i.test(text) || text.indexOf('支援') !== -1;
+    }
+    function getEntryCategories(entry) {
+      if (!entry) return [];
+      const set = new Set();
+      (Array.isArray(entry.types) ? entry.types : []).forEach(function(t){ if (['pr','bom','sample','tracking'].indexOf(t) !== -1) set.add(t); });
+      detectCategoriesFromComment(entry.comment).forEach(function(t){ set.add(t); });
+      return Array.from(set);
+    }
+    function workTypeLabels(catKeys) {
+      return WORK_TYPES.filter(function(t){ return catKeys.indexOf(t.key) !== -1; }).map(function(t){ return t.label; });
+    }
     function safeParse(key, fallback) {
       try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch(e){ return fallback; }
     }
@@ -262,6 +311,7 @@
           bom: { thisWeek: [], nextWeek: [] },
           tracking: { thisWeek: [], nextWeek: [] },
           trackingAutoExcluded: [],
+          prAutoExcluded: [], bomAutoExcluded: [], sampleAutoExcluded: [],
           shortage: '', royalty: '', npi: '', newsku: ''
         };
       }
@@ -272,6 +322,7 @@
         if (!Array.isArray(r[k].nextWeek)) r[k].nextWeek = [];
       });
       if (!Array.isArray(r.trackingAutoExcluded)) r.trackingAutoExcluded = [];
+      ['pr','bom','sample'].forEach(function(k){ const ek = k + 'AutoExcluded'; if (!Array.isArray(r[ek])) r[ek] = []; });
       // Normalize Sample items: Support sample always has Stage = Support
       ['thisWeek','nextWeek'].forEach(function(pk){
         (r.sample[pk] || []).forEach(function(item){
@@ -320,28 +371,61 @@
       activity.sort((a, b) => b.totalMins - a.totalMins);
       return activity;
     }
-    function syncAutoTracking() {
-      const report = getCurrentReport();
-      const activity = getTimesheetActivity();
-      const activeNames = activity.map(a => a.fullName);
-      const excluded = report.trackingAutoExcluded || [];
-      let changed = false;
-      const before = JSON.stringify(report.tracking.thisWeek);
-      // Remove auto items whose project no longer has any timesheet record this week
-      report.tracking.thisWeek = report.tracking.thisWeek.filter(item => !item.auto || activeNames.indexOf(item.project) !== -1);
-      // Add missing active projects (unless already listed manually or explicitly removed by user)
-      activity.forEach(a => {
-        const already = report.tracking.thisWeek.some(item => item.project === a.fullName);
-        if (!already && excluded.indexOf(a.fullName) === -1) {
-          report.tracking.thisWeek.push({ project: a.fullName, stage: '', auto: true });
-        }
+    function getCategorizedActivity() {
+      // Map: project fullName -> { project, fullName, cats:Set, supportSample:boolean }
+      // cats = 彈窗勾選的工作類型 ∪ 備註關鍵字偵測；任一有紀錄的日子都視為「持續追蹤」
+      const dates = getWeekDates();
+      const map = {};
+      projects.forEach(function(proj){
+        const full = proj.code + ' - ' + proj.name;
+        dates.forEach(function(d){
+          const entry = timeLogs[proj.id + '_' + formatDateKey(d)];
+          if (!entry) return;
+          const mins = (entry.hours || 0) * 60 + (entry.minutes || 0);
+          const comment = (entry.comment || '').trim();
+          if (mins <= 0 && !comment) return;
+          if (!map[full]) map[full] = { project: proj, fullName: full, cats: new Set(), supportSample: false };
+          getEntryCategories(entry).forEach(function(c){ map[full].cats.add(c); });
+          map[full].cats.add('tracking');
+          if (detectSupportKeyword(entry.comment) && (map[full].cats.has('sample') || /\bsample\b/i.test(entry.comment || '') || String(entry.comment || '').indexOf('樣品') !== -1)) {
+            map[full].supportSample = true;
+          }
+        });
       });
-      changed = JSON.stringify(report.tracking.thisWeek) !== before;
-      if (changed) {
+      return map;
+    }
+    function syncAutoCategories() {
+      const report = getCurrentReport();
+      const catMap = getCategorizedActivity();
+      let anyChanged = false;
+      ['pr','bom','sample','tracking'].forEach(function(catKey){
+        const excludedKey = catKey + 'AutoExcluded';
+        if (!Array.isArray(report[excludedKey])) report[excludedKey] = [];
+        const excluded = report[excludedKey];
+        const before = JSON.stringify(report[catKey].thisWeek);
+        const activeNames = Object.keys(catMap).filter(function(name){ return catMap[name].cats.has(catKey); });
+        // Remove auto items whose project no longer matches this category this week
+        report[catKey].thisWeek = report[catKey].thisWeek.filter(function(item){ return !item.auto || activeNames.indexOf(item.project) !== -1; });
+        // Add missing projects (unless already listed or explicitly removed by user)
+        activeNames.forEach(function(name){
+          const existing = report[catKey].thisWeek.find(function(i){ return i.project === name; });
+          if (!existing && excluded.indexOf(name) === -1) {
+            const newItem = { project: name, stage: '', auto: true };
+            if (catKey === 'sample' && catMap[name].supportSample) { newItem.isSupport = true; newItem.stage = 'Support'; }
+            report[catKey].thisWeek.push(newItem);
+          } else if (existing && catKey === 'sample' && catMap[name].supportSample && !existing.isSupport) {
+            existing.isSupport = true;
+            existing.stage = 'Support';
+          }
+        });
+        if (JSON.stringify(report[catKey].thisWeek) !== before) anyChanged = true;
+      });
+      if (anyChanged) {
         try { localStorage.setItem('webhub_reports', JSON.stringify(weeklyReports)); } catch(e){}
       }
-      return changed;
+      return anyChanged;
     }
+    function syncAutoTracking() { return syncAutoCategories(); }
     function generateOverviewText() {
       const dates = getWeekDates();
       const activity = getTimesheetActivity();
@@ -354,8 +438,10 @@
       if (activity.length === 0) {
         lines.push('本週尚無工時紀錄 — 在上方 Timesheet 填寫後，這裡會自動彙整。');
       } else {
+        const catMap = getCategorizedActivity();
         activity.forEach(a => {
-          lines.push('• ' + a.fullName + '：' + formatDuration(a.totalMins) + '（' + a.activeDays + ' 天有紀錄）');
+          const cats = catMap[a.fullName] ? workTypeLabels(Array.from(catMap[a.fullName].cats)) : [];
+          lines.push('• ' + a.fullName + '：' + formatDuration(a.totalMins) + '（' + a.activeDays + ' 天有紀錄）' + (cats.length ? '｜工作類型：' + cats.join('、') : ''));
           a.comments.forEach(c => { lines.push('  - [' + c.label + '] ' + c.comment); });
         });
       }
@@ -372,9 +458,12 @@
       if (activity.length === 0) {
         rows = '<div class="text-xs text-slate-400 py-2">本週尚無工時紀錄。在上方 Timesheet 填寫後，這裡會自動彙整各專案時數與備註。</div>';
       } else {
+        const catMap = getCategorizedActivity();
         rows = activity.map(a => {
+          const cats = catMap[a.fullName] ? workTypeLabels(Array.from(catMap[a.fullName].cats)) : [];
+          const catLine = cats.length ? '<div class="mt-0.5 text-[11px] text-blue-300">工作類型：' + escapeHtml(cats.join('、')) + '</div>' : '';
           const comments = a.comments.length ? '<div class="mt-1 space-y-0.5">' + a.comments.map(c => '<div class="text-[11px] leading-snug text-slate-400">[' + escapeHtml(c.label) + '] ' + escapeHtml(c.comment) + '</div>').join('') + '</div>' : '';
-          return '<div class="py-2 border-b border-slate-800 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold text-slate-100">' + escapeHtml(a.fullName) + '</span><span class="text-xs font-bold text-emerald-300 whitespace-nowrap">' + formatDuration(a.totalMins) + '</span></div>' + comments + '</div>';
+          return '<div class="py-2 border-b border-slate-800 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold text-slate-100">' + escapeHtml(a.fullName) + '</span><span class="text-xs font-bold text-emerald-300 whitespace-nowrap">' + formatDuration(a.totalMins) + '</span></div>' + catLine + comments + '</div>';
         }).join('');
       }
       panel.innerHTML = '<div class="rounded-lg bg-slate-800/80 border border-slate-700 p-3.5"><div class="flex flex-wrap items-center justify-between gap-2 mb-1"><span class="text-xs font-bold text-slate-100">本週工時總覽 · ' + range + '</span><span class="text-[11px] bg-emerald-500/15 text-emerald-300 px-2 py-0.5 rounded-full font-semibold">總工時 ' + formatDuration(totalMins) + ' · ' + activity.length + ' 個專案</span></div>' + rows + '</div>';
@@ -421,7 +510,9 @@
           rowMinutes += totalMins;
           const hasData = totalMins > 0 || (entry.comment && entry.comment.trim() !== '');
           const timeText = totalMins > 0 ? entry.hours+'H '+entry.minutes+'M' : '';
-          cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+(hasData ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50/70 border-slate-200/80')+' p-2.5 h-20 flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400"><span class="w-3.5 h-3.5 rounded border '+(hasData ? 'border-blue-500 bg-blue-500/10' : 'border-blue-400')+' inline-block"></span><div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+'</div></div></td>';
+          const entryCats = getEntryCategories(entry);
+          const catBadges = entryCats.length ? '<div class="flex flex-wrap justify-center gap-1 mt-1">' + WORK_TYPES.filter(function(t){ return entryCats.indexOf(t.key) !== -1; }).map(function(t){ return '<span class="text-[9px] font-bold bg-blue-600/10 text-blue-700 border border-blue-200 rounded-full px-1.5 py-px">' + t.short + '</span>'; }).join('') + '</div>' : '';
+          cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+(hasData ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50/70 border-slate-200/80')+' p-2.5 min-h-[5.5rem] flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400"><span class="w-3.5 h-3.5 rounded border '+(hasData ? 'border-blue-500 bg-blue-500/10' : 'border-blue-400')+' inline-block"></span><div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+catBadges+'</div></div></td>';
         });
         const totalH = Math.floor(rowMinutes / 60); const totalM = rowMinutes % 60;
         bodyHTML += '<tr class="hover:bg-slate-50/50"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-center justify-between gap-2"><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
@@ -437,7 +528,13 @@
       listCategories.forEach(cat => {
         const sectionDiv = document.createElement('div');
         sectionDiv.className = 'border border-slate-200 rounded-lg p-4 space-y-3';
-        const autoNote = cat.key === 'tracking' ? '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">本週在上方 Timesheet 有填工時或備註的專案，會自動帶入「本週」清單（標示「自動帶入」）；Stage 仍可自行填寫，工時清空後會自動移除。</div>' : (cat.key === 'sample' ? '<div class="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">Sample 處理包含 Support Project：下拉選單可直接選「Support Project」，或在任一列點「Support」標記；Support sample 的 Stage 會自動帶入並鎖定為 <b>Support</b>，不用再填 EVT / DVT。</div>' : '');
+        const autoNotes = {
+          pr: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「Create PR」，或備註出現 PR / 請購 / PR單 等關鍵字的專案，會自動加入本週清單（標示「自動帶入」）；Stage 可自行填寫。</div>',
+          bom: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「建 BOM」，或備註出現 BOM / 物料清單 等關鍵字的專案，會自動加入本週清單（標示「自動帶入」）；Stage 可自行填寫。</div>',
+          tracking: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">本週在上方 Timesheet 有填工時或備註的專案，會自動帶入「本週」清單（標示「自動帶入」）；Stage 仍可自行填寫，工時清空後會自動移除。</div>',
+          sample: '<div class="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「Sample 處理」，或備註出現 Sample / 樣品 / 送樣 關鍵字會自動加入本週清單；備註同時有 Support 會自動標記 Support、Stage 鎖定 <b>Support</b>。手動也可下拉選「Support Project」或點「Support」標記。</div>'
+        };
+        const autoNote = autoNotes[cat.key] || '';
         sectionDiv.innerHTML = '<div><div class="text-sm font-semibold text-slate-700">• '+cat.title+'</div><div class="text-xs text-slate-400">('+cat.hint+')</div>'+autoNote+'</div><div class="grid grid-cols-1 md:grid-cols-2 gap-4">'+renderSubList(cat.key, 'thisWeek', '本週：', report[cat.key].thisWeek)+renderSubList(cat.key, 'nextWeek', '下週：', report[cat.key].nextWeek)+'</div>';
         container.appendChild(sectionDiv);
       });
@@ -506,7 +603,7 @@
       }
       saveAll();
     }
-    function removeListItem(catKey, periodKey, idx) { const report = getCurrentReport(); const removed = report[catKey][periodKey][idx]; if (catKey === 'tracking' && periodKey === 'thisWeek' && removed && removed.auto && removed.project && report.trackingAutoExcluded.indexOf(removed.project) === -1) { report.trackingAutoExcluded.push(removed.project); } report[catKey][periodKey].splice(idx, 1); saveAll(); renderReportForm(); }
+    function removeListItem(catKey, periodKey, idx) { const report = getCurrentReport(); const removed = report[catKey][periodKey][idx]; if (periodKey === 'thisWeek' && removed && removed.auto && removed.project) { const ek = catKey + 'AutoExcluded'; if (!Array.isArray(report[ek])) report[ek] = []; if (report[ek].indexOf(removed.project) === -1) report[ek].push(removed.project); } report[catKey][periodKey].splice(idx, 1); saveAll(); renderReportForm(); }
     function saveReportField(field, value) { const report = getCurrentReport(); report[field] = value; saveAll(); }
     function formatListItems(items) { if (!items || items.length === 0) return ' 無'; return '\n' + items.map(i => '  - '+(i.project || '(未選專案)')+(i.stage ? '，'+i.stage : '')).join('\n'); }
     function generateReportText() {
@@ -521,6 +618,34 @@
       }
       const btn = document.getElementById('copyBtnText'); btn.innerText = '已複製！'; setTimeout(() => btn.innerText = '複製全文', 2000);
     }
+    function setModalTypeChecks(catKeys) {
+      WORK_TYPES.forEach(function(t){
+        const el = document.getElementById('type_' + t.key);
+        if (el) el.checked = catKeys.indexOf(t.key) !== -1;
+      });
+    }
+    function updateKeywordHint(comment) {
+      const hint = document.getElementById('modalKeywordHint');
+      if (!hint) return;
+      const detected = detectCategoriesFromComment(comment);
+      const supportSample = detectSupportKeyword(comment) && (detected.indexOf('sample') !== -1);
+      if (detected.length === 0 && !supportSample) { hint.classList.add('hidden'); hint.innerHTML = ''; return; }
+      let msg = '';
+      if (detected.length) msg = '關鍵字偵測：備註內容會自動帶入 ' + workTypeLabels(detected).join('、') + ' 清單。';
+      if (supportSample) msg += (msg ? ' ' : '') + '偵測到 Support + Sample：Sample 清單會標記 Support（Stage = Support）。';
+      hint.innerHTML = escapeHtml(msg);
+      hint.classList.remove('hidden');
+    }
+    function onModalCommentInput() {
+      const comment = document.getElementById('modalComment').value;
+      const detected = detectCategoriesFromComment(comment);
+      // Keyword hits auto-check the matching work-type boxes (user can still adjust before saving)
+      detected.forEach(function(k){
+        const el = document.getElementById('type_' + k);
+        if (el) el.checked = true;
+      });
+      updateKeywordHint(comment);
+    }
     function openTimeModal(projId, dateKey) {
       activeCell = { projId, dateKey };
       const proj = projects.find(p => p.id === projId); if(!proj) return;
@@ -529,6 +654,8 @@
       document.getElementById('modalHours').value = entry.hours || 0;
       document.getElementById('modalMinutes').value = entry.minutes || 0;
       document.getElementById('modalComment').value = entry.comment || '';
+      setModalTypeChecks(getEntryCategories(entry));
+      updateKeywordHint(entry.comment || '');
       document.getElementById('timeModal').classList.remove('hidden'); document.getElementById('timeModal').classList.add('flex');
     }
     function closeTimeModal() { document.getElementById('timeModal').classList.add('hidden'); document.getElementById('timeModal').classList.remove('flex'); }
@@ -537,19 +664,39 @@
       const hours = parseInt(document.getElementById('modalHours').value) || 0;
       const minutes = parseInt(document.getElementById('modalMinutes').value) || 0;
       const comment = document.getElementById('modalComment').value.trim();
-      timeLogs[activeCell.projId+'_'+activeCell.dateKey] = { hours, minutes, comment };
-      // Saving a new entry re-enables auto-tracking for this project this week
+      // Final work types = 彈窗勾選 ∪ 備註關鍵字偵測
+      const selectedTypes = [];
+      WORK_TYPES.forEach(function(t){
+        const el = document.getElementById('type_' + t.key);
+        if (el && el.checked) selectedTypes.push(t.key);
+      });
+      const typesSet = new Set(selectedTypes);
+      detectCategoriesFromComment(comment).forEach(function(k){ typesSet.add(k); });
+      const types = Array.from(typesSet);
+      timeLogs[activeCell.projId+'_'+activeCell.dateKey] = { hours, minutes, comment, types: types };
       const savedProj = projects.find(p => p.id === activeCell.projId);
+      const reportBefore = getCurrentReport();
+      const fullName = savedProj ? (savedProj.code + ' - ' + savedProj.name) : '';
+      const wasIn = {};
+      ['pr','bom','sample','tracking'].forEach(function(k){ wasIn[k] = fullName ? reportBefore[k].thisWeek.some(function(i){ return i.project === fullName; }) : false; });
       if (savedProj) {
-        const report0 = getCurrentReport();
-        const full = savedProj.code + ' - ' + savedProj.name;
-        report0.trackingAutoExcluded = report0.trackingAutoExcluded.filter(n => n !== full);
+        // Saving an entry re-enables auto-sync for every category it now qualifies for (incl. tracking)
+        const catsToClear = new Set(types); catsToClear.add('tracking');
+        catsToClear.forEach(function(ck){
+          const ek = ck + 'AutoExcluded';
+          if (Array.isArray(reportBefore[ek])) reportBefore[ek] = reportBefore[ek].filter(function(n){ return n !== fullName; });
+        });
       }
-      const wasTracked = getCurrentReport().tracking.thisWeek.some(i => savedProj && i.project === (savedProj.code + ' - ' + savedProj.name));
-      syncAutoTracking();
+      syncAutoCategories();
       saveAll(); renderGrid(); renderReportForm(); closeTimeModal();
-      const nowTracked = getCurrentReport().tracking.thisWeek.some(i => savedProj && i.project === (savedProj.code + ' - ' + savedProj.name));
-      showToast(nowTracked && !wasTracked ? '已儲存，並自動帶入追蹤清單' : '已儲存工時紀錄');
+      const reportAfter = getCurrentReport();
+      const newlyAdded = ['pr','bom','sample','tracking'].filter(function(k){ return fullName && !wasIn[k] && reportAfter[k].thisWeek.some(function(i){ return i.project === fullName; }); });
+      if (newlyAdded.length) {
+        const names = { pr: 'Create PR', bom: '建 BOM', sample: 'Sample', tracking: '追蹤' };
+        showToast('已儲存，並自動帶入：' + newlyAdded.map(function(k){ return names[k]; }).join('、') + ' 清單');
+      } else {
+        showToast('已儲存工時紀錄');
+      }
     }
     function openAddProjectModal() { document.getElementById('newProjCode').value = ''; document.getElementById('newProjName').value = ''; document.getElementById('projError').classList.add('hidden'); document.getElementById('projectModal').classList.remove('hidden'); document.getElementById('projectModal').classList.add('flex'); }
     function closeAddProjectModal() { document.getElementById('projectModal').classList.add('hidden'); document.getElementById('projectModal').classList.remove('flex'); }
@@ -585,18 +732,22 @@
       ];
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows); wsSummary['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 18 }, { wch: 65 }]; XLSX.utils.book_append_sheet(wb, wsSummary, 'Weekly Report Summary');
       const ovActivity = getTimesheetActivity(); const ovTotal = ovActivity.reduce((s, a) => s + a.totalMins, 0);
-      const ovRows = [['本週工時總覽 (Weekly Timesheet Overview)'], ['總工時', formatDuration(ovTotal)], ['有紀錄專案數', ovActivity.length], [], ['Project Code', 'Project Name', 'Total', '有紀錄天數', '本週備註']];
-      ovActivity.forEach(a => { ovRows.push([a.project.code, a.project.name, formatDuration(a.totalMins), a.activeDays, a.comments.map(c => '[' + c.label + '] ' + c.comment).join(' ; ')]); });
-      if (ovActivity.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '']);
-      const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
+      const ovRows = [['本週工時總覽 (Weekly Timesheet Overview)'], ['總工時', formatDuration(ovTotal)], ['有紀錄專案數', ovActivity.length], [], ['Project Code', 'Project Name', 'Total', '有紀錄天數', '工作類型 (Work Types)', '本週備註']];
+      const ovCatMap = getCategorizedActivity();
+      ovActivity.forEach(a => { const cats = ovCatMap[a.fullName] ? workTypeLabels(Array.from(ovCatMap[a.fullName].cats)).join('、') : ''; ovRows.push([a.project.code, a.project.name, formatDuration(a.totalMins), a.activeDays, cats, a.comments.map(c => '[' + c.label + '] ' + c.comment).join(' ; ')]); });
+      if (ovActivity.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '', '']);
+      const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
       const dates = []; for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
-      const tsHeader = ['Project Code', 'Project Name', ...dates.map(d => formatDateKey(d)), 'Total Hours', 'Weekly Comments']; const tsRows = [tsHeader];
+      const tsHeader = ['Project Code', 'Project Name', ...dates.map(d => formatDateKey(d)), 'Total Hours', '工作類型 (Work Types)', 'Weekly Comments']; const tsRows = [tsHeader];
+      const tsCatMap = getCategorizedActivity();
       projects.forEach(proj => {
         let totalMins = 0; let comments = [];
         const dayCells = dates.map(d => { const dKey = formatDateKey(d); const entry = timeLogs[proj.id+'_'+dKey] || { hours: 0, minutes: 0, comment: '' }; const mins = (entry.hours || 0) * 60 + (entry.minutes || 0); totalMins += mins; if (entry.comment) comments.push('['+(d.getMonth() + 1)+'/'+d.getDate()+'] '+entry.comment); return Number((mins / 60).toFixed(2)); });
-        tsRows.push([proj.code, proj.name, ...dayCells, Number((totalMins / 60).toFixed(2)), comments.join(' ; ')]);
+        const full = proj.code + ' - ' + proj.name;
+        const cats = tsCatMap[full] ? workTypeLabels(Array.from(tsCatMap[full].cats)).join('、') : '';
+        tsRows.push([proj.code, proj.name, ...dayCells, Number((totalMins / 60).toFixed(2)), cats, comments.join(' ; ')]);
       });
-      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
+      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 30 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
       XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
     }
     function renderAll() { syncAutoTracking(); renderGrid(); renderReportForm(); renderPreview(); }
