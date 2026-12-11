@@ -64,7 +64,7 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 追蹤），備註寫到 PR、BOM、Sample、樣品、追蹤等關鍵字也會自動帶入下方對應清單</div>
+        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入</div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full border-collapse min-w-[900px]">
@@ -179,7 +179,7 @@
             <input type="checkbox" id="type_sample" value="sample" class="accent-blue-600 w-3.5 h-3.5" /> Sample 處理
           </label>
           <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
-            <input type="checkbox" id="type_tracking" value="tracking" class="accent-blue-600 w-3.5 h-3.5" /> 持續追蹤
+            <input type="checkbox" id="type_tracking" value="tracking" class="accent-blue-600 w-3.5 h-3.5" /> 持續追蹤物料
           </label>
         </div>
         <p class="text-[11px] text-slate-400 mt-1.5">備註含 Support + Sample（或樣品）關鍵字時，Sample 清單該列會自動標記 Support、Stage 鎖定為 Support。</p>
@@ -252,7 +252,7 @@
       { key: 'pr', label: 'Create PR', short: 'PR' },
       { key: 'bom', label: '建 BOM', short: 'BOM' },
       { key: 'sample', label: 'Sample 處理', short: 'Sample' },
-      { key: 'tracking', label: '持續追蹤', short: '追蹤' }
+      { key: 'tracking', label: '持續追蹤物料', short: '追蹤' }
     ];
     function detectCategoriesFromComment(comment) {
       const text = String(comment || '');
@@ -261,7 +261,7 @@
       if (/\bpr\b/.test(lower) || text.indexOf('請購') !== -1 || text.indexOf('PR單') !== -1 || text.indexOf('開單') !== -1) cats.push('pr');
       if (/\bbom\b/.test(lower) || text.indexOf('物料清單') !== -1) cats.push('bom');
       if (/\bsample\b/.test(lower) || text.indexOf('樣品') !== -1 || text.indexOf('送樣') !== -1) cats.push('sample');
-      if (/\btracking\b/.test(lower) || /\bfollow[\s-]?up\b/.test(lower) || /\beta\b/.test(lower) || /\betd\b/.test(lower) || text.indexOf('追蹤') !== -1 || text.indexOf('跟催') !== -1 || text.indexOf('交期') !== -1 || text.indexOf('物料準備') !== -1 || text.indexOf('時程') !== -1) cats.push('tracking');
+      if (/\btracking\b/.test(lower) || /\bfollow[\s-]?up\b/.test(lower) || /\beta\b/.test(lower) || /\betd\b/.test(lower) || text.indexOf('追蹤') !== -1 || text.indexOf('追料') !== -1 || text.indexOf('跟催') !== -1 || text.indexOf('交期') !== -1 || text.indexOf('物料準備') !== -1 || text.indexOf('持續追蹤物料') !== -1 || text.indexOf('時程') !== -1) cats.push('tracking');
       return cats;
     }
     function detectSupportKeyword(comment) {
@@ -373,7 +373,8 @@
     }
     function getCategorizedActivity() {
       // Map: project fullName -> { project, fullName, cats:Set, supportSample:boolean }
-      // cats = 彈窗勾選的工作類型 ∪ 備註關鍵字偵測；任一有紀錄的日子都視為「持續追蹤」
+      // cats = 彈窗勾選的工作類型 ∪ 備註關鍵字偵測
+      // 「持續追蹤」不再自動套用：只有勾選「持續追蹤物料」或備註填寫追蹤物料相關關鍵字時才會連動，只填一般工時/備註不會帶入追蹤清單
       const dates = getWeekDates();
       const map = {};
       projects.forEach(function(proj){
@@ -386,7 +387,6 @@
           if (mins <= 0 && !comment) return;
           if (!map[full]) map[full] = { project: proj, fullName: full, cats: new Set(), supportSample: false };
           getEntryCategories(entry).forEach(function(c){ map[full].cats.add(c); });
-          map[full].cats.add('tracking');
           if (detectSupportKeyword(entry.comment) && (map[full].cats.has('sample') || /\bsample\b/i.test(entry.comment || '') || String(entry.comment || '').indexOf('樣品') !== -1)) {
             map[full].supportSample = true;
           }
@@ -531,7 +531,7 @@
         const autoNotes = {
           pr: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「Create PR」，或備註出現 PR / 請購 / PR單 等關鍵字的專案，會自動加入本週清單（標示「自動帶入」）；Stage 可自行填寫。</div>',
           bom: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「建 BOM」，或備註出現 BOM / 物料清單 等關鍵字的專案，會自動加入本週清單（標示「自動帶入」）；Stage 可自行填寫。</div>',
-          tracking: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">本週在上方 Timesheet 有填工時或備註的專案，會自動帶入「本週」清單（標示「自動帶入」）；Stage 仍可自行填寫，工時清空後會自動移除。</div>',
+          tracking: '<div class="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-md px-2.5 py-1.5">自動帶入條件：只有在 Timesheet 彈窗勾選「持續追蹤物料」，或備註填寫持續追蹤物料相關內容（追蹤 / 追料 / 物料準備 / 交期 / ETA / ETD / 跟催 等關鍵字）的專案，才會自動加入本週清單（標示「自動帶入」）；只填一般工時或一般備註不會帶入。Stage 可自行填寫，取消勾選並清掉相關備註後會自動移除。</div>',
           sample: '<div class="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-2.5 py-1.5">自動帶入：Timesheet 彈窗勾選「Sample 處理」，或備註出現 Sample / 樣品 / 送樣 關鍵字會自動加入本週清單；備註同時有 Support 會自動標記 Support、Stage 鎖定 <b>Support</b>。手動也可下拉選「Support Project」或點「Support」標記。</div>'
         };
         const autoNote = autoNotes[cat.key] || '';
@@ -680,8 +680,9 @@
       const wasIn = {};
       ['pr','bom','sample','tracking'].forEach(function(k){ wasIn[k] = fullName ? reportBefore[k].thisWeek.some(function(i){ return i.project === fullName; }) : false; });
       if (savedProj) {
-        // Saving an entry re-enables auto-sync for every category it now qualifies for (incl. tracking)
-        const catsToClear = new Set(types); catsToClear.add('tracking');
+        // Saving an entry re-enables auto-sync only for the categories it now qualifies for.
+        // Tracking is included only when 持續追蹤物料 is actually selected / detected — not for every timesheet entry.
+        const catsToClear = new Set(types);
         catsToClear.forEach(function(ck){
           const ek = ck + 'AutoExcluded';
           if (Array.isArray(reportBefore[ek])) reportBefore[ek] = reportBefore[ek].filter(function(n){ return n !== fullName; });
@@ -692,7 +693,7 @@
       const reportAfter = getCurrentReport();
       const newlyAdded = ['pr','bom','sample','tracking'].filter(function(k){ return fullName && !wasIn[k] && reportAfter[k].thisWeek.some(function(i){ return i.project === fullName; }); });
       if (newlyAdded.length) {
-        const names = { pr: 'Create PR', bom: '建 BOM', sample: 'Sample', tracking: '追蹤' };
+        const names = { pr: 'Create PR', bom: '建 BOM', sample: 'Sample', tracking: '持續追蹤物料' };
         showToast('已儲存，並自動帶入：' + newlyAdded.map(function(k){ return names[k]; }).join('、') + ' 清單');
       } else {
         showToast('已儲存工時紀錄');
