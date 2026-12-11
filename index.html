@@ -64,10 +64,10 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入</div>
+        <div class="text-xs text-slate-500">每個專案可在 Stage 欄勾選本週階段（EVT / DVT / PVT / MP，可複選，工時彈窗內也可同步勾選）；點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入</div>
       </div>
       <div class="overflow-x-auto">
-        <table class="w-full border-collapse min-w-[900px]">
+        <table class="w-full border-collapse min-w-[1080px]">
           <thead>
             <tr id="gridHeader" class="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-white"></tr>
           </thead>
@@ -167,6 +167,23 @@
         </div>
       </div>
       <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Stage 勾選 <span class="font-normal text-slate-400">可複選，依「本週 × 專案」儲存，與 Timesheet 表格的 Stage 欄同步；存檔後也會帶入工時總覽與下方自動清單的 Stage</span></label>
+        <div class="flex flex-wrap gap-2" id="modalStages">
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-violet-400 hover:bg-violet-50 has-[:checked]:bg-violet-600 has-[:checked]:text-white has-[:checked]:border-violet-600 transition">
+            <input type="checkbox" id="mstage_EVT" value="EVT" class="accent-violet-600 w-3.5 h-3.5" /> EVT
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-violet-400 hover:bg-violet-50 has-[:checked]:bg-violet-600 has-[:checked]:text-white has-[:checked]:border-violet-600 transition">
+            <input type="checkbox" id="mstage_DVT" value="DVT" class="accent-violet-600 w-3.5 h-3.5" /> DVT
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-violet-400 hover:bg-violet-50 has-[:checked]:bg-violet-600 has-[:checked]:text-white has-[:checked]:border-violet-600 transition">
+            <input type="checkbox" id="mstage_PVT" value="PVT" class="accent-violet-600 w-3.5 h-3.5" /> PVT
+          </label>
+          <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-violet-400 hover:bg-violet-50 has-[:checked]:bg-violet-600 has-[:checked]:text-white has-[:checked]:border-violet-600 transition">
+            <input type="checkbox" id="mstage_MP" value="MP" class="accent-violet-600 w-3.5 h-3.5" /> MP
+          </label>
+        </div>
+      </div>
+      <div>
         <label class="block text-xs font-semibold text-slate-600 mb-1">工作類型 (Work Type) <span class="font-normal text-slate-400">可複選，存檔後自動帶入下方對應清單的「本週」</span></label>
         <div class="flex flex-wrap gap-2" id="modalWorkTypes">
           <label class="flex items-center gap-1.5 text-xs font-medium border border-slate-300 rounded-full px-3 py-2 cursor-pointer hover:border-blue-400 hover:bg-blue-50 has-[:checked]:bg-blue-600 has-[:checked]:text-white has-[:checked]:border-blue-600 transition">
@@ -242,6 +259,7 @@
       { id: 'p7', code: 'RFQ0974', name: 'RFQ-Supa 4K' }
     ];
     const SUPPORT_PROJECT_NAME = 'Support Project';
+    const STAGE_OPTIONS = ['EVT', 'DVT', 'PVT', 'MP'];
     const listCategories = [
       { key: 'pr', title: 'Create PR的專案清單', hint: '填寫要求: Project code & Project name，Stage' },
       { key: 'sample', title: 'Sample處理的專案清單 (含 Support Project)', hint: '填寫要求: Project code & Project name，Stage；Support sample 的 Stage 為 Support' },
@@ -284,6 +302,7 @@
     let projects = safeParse('webhub_projects', null) || JSON.parse(JSON.stringify(defaultProjects));
     let timeLogs = safeParse('webhub_timelogs', {}) || {};
     let weeklyReports = safeParse('webhub_reports', {}) || {};
+    let projectStages = safeParse('webhub_project_stages', {}) || {};
     let currentWeekStart = getSunday(new Date());
     let activeCell = null;
     let pendingDeleteId = null;
@@ -302,6 +321,26 @@
       return y+'-'+m+'-'+d;
     }
     function getWeekKey() { return formatDateKey(currentWeekStart); }
+    function stageStorageKey(projId) { return getWeekKey() + '_' + projId; }
+    function getProjectStageList(projId) {
+      const v = projectStages[stageStorageKey(projId)];
+      if (!Array.isArray(v)) return [];
+      return STAGE_OPTIONS.filter(function(s){ return v.indexOf(s) !== -1; });
+    }
+    function getProjectStageText(projId) { return getProjectStageList(projId).join(', '); }
+    function setProjectStageList(projId, stages) {
+      const clean = STAGE_OPTIONS.filter(function(s){ return (stages || []).indexOf(s) !== -1; });
+      const key = stageStorageKey(projId);
+      if (clean.length) projectStages[key] = clean; else delete projectStages[key];
+    }
+    function toggleProjectStage(projId, stage, checked) {
+      const cur = getProjectStageList(projId);
+      const next = checked ? cur.concat([stage]) : cur.filter(function(s){ return s !== stage; });
+      setProjectStageList(projId, next);
+      syncAutoCategories();
+      saveAll(); renderGrid(); renderReportForm();
+      showToast('Stage 已更新：' + (getProjectStageText(projId) || '未勾選'));
+    }
     function getCurrentReport() {
       const wk = getWeekKey();
       if (!weeklyReports[wk]) {
@@ -366,7 +405,8 @@
             if (comment) comments.push({ date: d, label: (d.getMonth() + 1) + '/' + d.getDate(), comment: comment, mins: mins });
           }
         });
-        if (activeDays > 0) activity.push({ project: proj, fullName: proj.code + ' - ' + proj.name, totalMins: totalMins, comments: comments, activeDays: activeDays });
+        const stages = getProjectStageList(proj.id);
+        if (activeDays > 0 || stages.length > 0) activity.push({ project: proj, fullName: proj.code + ' - ' + proj.name, totalMins: totalMins, comments: comments, activeDays: activeDays, stages: stages });
       });
       activity.sort((a, b) => b.totalMins - a.totalMins);
       return activity;
@@ -409,13 +449,17 @@
         // Add missing projects (unless already listed or explicitly removed by user)
         activeNames.forEach(function(name){
           const existing = report[catKey].thisWeek.find(function(i){ return i.project === name; });
+          const tsStage = catMap[name] && catMap[name].project ? getProjectStageText(catMap[name].project.id) : '';
           if (!existing && excluded.indexOf(name) === -1) {
-            const newItem = { project: name, stage: '', auto: true };
+            const newItem = { project: name, stage: tsStage, auto: true };
             if (catKey === 'sample' && catMap[name].supportSample) { newItem.isSupport = true; newItem.stage = 'Support'; }
             report[catKey].thisWeek.push(newItem);
           } else if (existing && catKey === 'sample' && catMap[name].supportSample && !existing.isSupport) {
             existing.isSupport = true;
             existing.stage = 'Support';
+          } else if (existing && existing.auto && !existing.stage && tsStage) {
+            // Auto item with no Stage yet: fill it from the Timesheet Stage勾選 (manual Stage edits are kept)
+            existing.stage = tsStage;
           }
         });
         if (JSON.stringify(report[catKey].thisWeek) !== before) anyChanged = true;
@@ -441,7 +485,7 @@
         const catMap = getCategorizedActivity();
         activity.forEach(a => {
           const cats = catMap[a.fullName] ? workTypeLabels(Array.from(catMap[a.fullName].cats)) : [];
-          lines.push('• ' + a.fullName + '：' + formatDuration(a.totalMins) + '（' + a.activeDays + ' 天有紀錄）' + (cats.length ? '｜工作類型：' + cats.join('、') : ''));
+          lines.push('• ' + a.fullName + '：' + formatDuration(a.totalMins) + '（' + a.activeDays + ' 天有紀錄）' + ((a.stages && a.stages.length) ? '｜Stage：' + a.stages.join(', ') : '') + (cats.length ? '｜工作類型：' + cats.join('、') : ''));
           a.comments.forEach(c => { lines.push('  - [' + c.label + '] ' + c.comment); });
         });
       }
@@ -462,8 +506,9 @@
         rows = activity.map(a => {
           const cats = catMap[a.fullName] ? workTypeLabels(Array.from(catMap[a.fullName].cats)) : [];
           const catLine = cats.length ? '<div class="mt-0.5 text-[11px] text-blue-300">工作類型：' + escapeHtml(cats.join('、')) + '</div>' : '';
+          const stageLine = (a.stages && a.stages.length) ? '<div class="mt-0.5 text-[11px] text-violet-300">Stage：' + escapeHtml(a.stages.join(', ')) + '</div>' : '';
           const comments = a.comments.length ? '<div class="mt-1 space-y-0.5">' + a.comments.map(c => '<div class="text-[11px] leading-snug text-slate-400">[' + escapeHtml(c.label) + '] ' + escapeHtml(c.comment) + '</div>').join('') + '</div>' : '';
-          return '<div class="py-2 border-b border-slate-800 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold text-slate-100">' + escapeHtml(a.fullName) + '</span><span class="text-xs font-bold text-emerald-300 whitespace-nowrap">' + formatDuration(a.totalMins) + '</span></div>' + catLine + comments + '</div>';
+          return '<div class="py-2 border-b border-slate-800 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-xs font-semibold text-slate-100">' + escapeHtml(a.fullName) + '</span><span class="text-xs font-bold text-emerald-300 whitespace-nowrap">' + formatDuration(a.totalMins) + '</span></div>' + stageLine + catLine + comments + '</div>';
         }).join('');
       }
       panel.innerHTML = '<div class="rounded-lg bg-slate-800/80 border border-slate-700 p-3.5"><div class="flex flex-wrap items-center justify-between gap-2 mb-1"><span class="text-xs font-bold text-slate-100">本週工時總覽 · ' + range + '</span><span class="text-[11px] bg-emerald-500/15 text-emerald-300 px-2 py-0.5 rounded-full font-semibold">總工時 ' + formatDuration(totalMins) + ' · ' + activity.length + ' 個專案</span></div>' + rows + '</div>';
@@ -473,6 +518,7 @@
         localStorage.setItem('webhub_projects', JSON.stringify(projects));
         localStorage.setItem('webhub_timelogs', JSON.stringify(timeLogs));
         localStorage.setItem('webhub_reports', JSON.stringify(weeklyReports));
+        localStorage.setItem('webhub_project_stages', JSON.stringify(projectStages));
       } catch(e){}
       renderPreview();
     }
@@ -491,7 +537,7 @@
       for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
       document.getElementById('weekRangeLabel').innerText =
         (dates[0].getMonth() + 1)+'/'+dates[0].getDate()+' - '+(dates[6].getMonth() + 1)+'/'+dates[6].getDate()+' ('+dates[0].getFullYear()+')';
-      let headerHTML = '<th class="py-3.5 px-5 text-left w-56 text-slate-600 font-bold">Project Code & Name</th>';
+      let headerHTML = '<th class="py-3.5 px-5 text-left w-56 text-slate-600 font-bold">Project Code & Name</th><th class="py-3.5 px-2 text-center w-44 text-slate-600 font-bold">Stage</th>';
       dates.forEach((d, idx) => {
         const dKey = formatDateKey(d);
         const isToday = dKey === todayKey;
@@ -515,7 +561,12 @@
           cellsHTML += '<td class="p-2"><div onclick="openTimeModal(\''+proj.id+'\', \''+dKey+'\')" class="cell-card cursor-pointer rounded-lg border '+(hasData ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50/70 border-slate-200/80')+' p-2.5 min-h-[5.5rem] flex flex-col justify-between"><div class="flex items-center justify-between text-xs text-slate-400"><span class="w-3.5 h-3.5 rounded border '+(hasData ? 'border-blue-500 bg-blue-500/10' : 'border-blue-400')+' inline-block"></span><div class="flex items-center gap-1 '+(hasData ? 'text-blue-600 font-medium' : '')+'">'+(entry.comment ? '<i data-lucide="message-circle" class="w-3.5 h-3.5"></i>' : '')+'<i data-lucide="clock" class="w-3.5 h-3.5"></i><span>'+(totalMins > 0 ? '1' : '0')+'</span></div></div><div class="text-center">'+(timeText ? '<span class="text-xs font-bold text-slate-700">'+timeText+'</span>' : '<i data-lucide="plus" class="w-4 h-4 text-blue-500 mx-auto"></i>')+catBadges+'</div></div></td>';
         });
         const totalH = Math.floor(rowMinutes / 60); const totalM = rowMinutes % 60;
-        bodyHTML += '<tr class="hover:bg-slate-50/50"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-center justify-between gap-2"><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
+        const projStages = getProjectStageList(proj.id);
+        const stageCell = '<td class="p-2 align-middle"><div class="flex flex-wrap justify-center gap-1">' + STAGE_OPTIONS.map(function(s){
+          const on = projStages.indexOf(s) !== -1;
+          return '<label class="flex items-center gap-1 text-[11px] font-bold border rounded-full px-2 py-1 cursor-pointer transition '+(on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-500 border-slate-300 hover:border-violet-400 hover:bg-violet-50')+'"><input type="checkbox" '+(on ? 'checked' : '')+' onchange="toggleProjectStage(\''+proj.id+'\', \''+s+'\', this.checked)" class="accent-violet-600 w-3 h-3" />'+s+'</label>';
+        }).join('') + '</div></td>';
+        bodyHTML += '<tr class="hover:bg-slate-50/50"><td class="py-3 px-5 font-medium text-sm text-slate-700"><div class="flex items-center justify-between gap-2"><span>'+escapeHtml(proj.code)+' - '+escapeHtml(proj.name)+'</span><button onclick="deleteProject(\''+proj.id+'\')" class="text-slate-300 hover:text-red-500 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="刪除專案"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></td>'+stageCell+cellsHTML+'<td class="py-3 px-4 text-center text-xs font-bold text-slate-600">'+totalH+'H '+totalM+'M</td></tr>';
       });
       document.getElementById('gridBody').innerHTML = bodyHTML;
       if (window.lucide) lucide.createIcons();
@@ -618,6 +669,18 @@
       }
       const btn = document.getElementById('copyBtnText'); btn.innerText = '已複製！'; setTimeout(() => btn.innerText = '複製全文', 2000);
     }
+    function setModalStageChecks(stages) {
+      STAGE_OPTIONS.forEach(function(s){
+        const el = document.getElementById('mstage_' + s);
+        if (el) el.checked = (stages || []).indexOf(s) !== -1;
+      });
+    }
+    function getModalStageChecks() {
+      return STAGE_OPTIONS.filter(function(s){
+        const el = document.getElementById('mstage_' + s);
+        return el && el.checked;
+      });
+    }
     function setModalTypeChecks(catKeys) {
       WORK_TYPES.forEach(function(t){
         const el = document.getElementById('type_' + t.key);
@@ -654,6 +717,7 @@
       document.getElementById('modalHours').value = entry.hours || 0;
       document.getElementById('modalMinutes').value = entry.minutes || 0;
       document.getElementById('modalComment').value = entry.comment || '';
+      setModalStageChecks(getProjectStageList(projId));
       setModalTypeChecks(getEntryCategories(entry));
       updateKeywordHint(entry.comment || '');
       document.getElementById('timeModal').classList.remove('hidden'); document.getElementById('timeModal').classList.add('flex');
@@ -674,6 +738,8 @@
       detectCategoriesFromComment(comment).forEach(function(k){ typesSet.add(k); });
       const types = Array.from(typesSet);
       timeLogs[activeCell.projId+'_'+activeCell.dateKey] = { hours, minutes, comment, types: types };
+      // Stage 勾選：依「本週 × 專案」儲存，與表格 Stage 欄同步
+      setProjectStageList(activeCell.projId, getModalStageChecks());
       const savedProj = projects.find(p => p.id === activeCell.projId);
       const reportBefore = getCurrentReport();
       const fullName = savedProj ? (savedProj.code + ' - ' + savedProj.name) : '';
@@ -733,22 +799,22 @@
       ];
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows); wsSummary['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 18 }, { wch: 65 }]; XLSX.utils.book_append_sheet(wb, wsSummary, 'Weekly Report Summary');
       const ovActivity = getTimesheetActivity(); const ovTotal = ovActivity.reduce((s, a) => s + a.totalMins, 0);
-      const ovRows = [['本週工時總覽 (Weekly Timesheet Overview)'], ['總工時', formatDuration(ovTotal)], ['有紀錄專案數', ovActivity.length], [], ['Project Code', 'Project Name', 'Total', '有紀錄天數', '工作類型 (Work Types)', '本週備註']];
+      const ovRows = [['本週工時總覽 (Weekly Timesheet Overview)'], ['總工時', formatDuration(ovTotal)], ['有紀錄專案數', ovActivity.length], [], ['Project Code', 'Project Name', 'Stage', 'Total', '有紀錄天數', '工作類型 (Work Types)', '本週備註']];
       const ovCatMap = getCategorizedActivity();
-      ovActivity.forEach(a => { const cats = ovCatMap[a.fullName] ? workTypeLabels(Array.from(ovCatMap[a.fullName].cats)).join('、') : ''; ovRows.push([a.project.code, a.project.name, formatDuration(a.totalMins), a.activeDays, cats, a.comments.map(c => '[' + c.label + '] ' + c.comment).join(' ; ')]); });
-      if (ovActivity.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '', '']);
-      const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
+      ovActivity.forEach(a => { const cats = ovCatMap[a.fullName] ? workTypeLabels(Array.from(ovCatMap[a.fullName].cats)).join('、') : ''; ovRows.push([a.project.code, a.project.name, (a.stages || []).join(', '), formatDuration(a.totalMins), a.activeDays, cats, a.comments.map(c => '[' + c.label + '] ' + c.comment).join(' ; ')]); });
+      if (ovActivity.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '', '', '']);
+      const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
       const dates = []; for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
-      const tsHeader = ['Project Code', 'Project Name', ...dates.map(d => formatDateKey(d)), 'Total Hours', '工作類型 (Work Types)', 'Weekly Comments']; const tsRows = [tsHeader];
+      const tsHeader = ['Project Code', 'Project Name', 'Stage', ...dates.map(d => formatDateKey(d)), 'Total Hours', '工作類型 (Work Types)', 'Weekly Comments']; const tsRows = [tsHeader];
       const tsCatMap = getCategorizedActivity();
       projects.forEach(proj => {
         let totalMins = 0; let comments = [];
         const dayCells = dates.map(d => { const dKey = formatDateKey(d); const entry = timeLogs[proj.id+'_'+dKey] || { hours: 0, minutes: 0, comment: '' }; const mins = (entry.hours || 0) * 60 + (entry.minutes || 0); totalMins += mins; if (entry.comment) comments.push('['+(d.getMonth() + 1)+'/'+d.getDate()+'] '+entry.comment); return Number((mins / 60).toFixed(2)); });
         const full = proj.code + ' - ' + proj.name;
         const cats = tsCatMap[full] ? workTypeLabels(Array.from(tsCatMap[full].cats)).join('、') : '';
-        tsRows.push([proj.code, proj.name, ...dayCells, Number((totalMins / 60).toFixed(2)), cats, comments.join(' ; ')]);
+        tsRows.push([proj.code, proj.name, getProjectStageText(proj.id), ...dayCells, Number((totalMins / 60).toFixed(2)), cats, comments.join(' ; ')]);
       });
-      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 30 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
+      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, { wch: 18 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 30 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
       XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
     }
     function renderAll() { syncAutoTracking(); renderGrid(); renderReportForm(); renderPreview(); }
