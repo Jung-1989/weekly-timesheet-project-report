@@ -1423,17 +1423,23 @@
       if (ovActivity.length === 0 && plannedNamesEx.length === 0) ovRows.push(['（本週尚無工時紀錄）', '', '', '', '', '', '', '', '']);
       const wsOverview = XLSX.utils.aoa_to_sheet(ovRows); wsOverview['!cols'] = [{ wch: 16 }, { wch: 22 }, { wch: 18 }, { wch: 14 }, { wch: 26 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 55 }]; XLSX.utils.book_append_sheet(wb, wsOverview, 'Timesheet Overview');
       const dates = []; for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
-      const tsHeader = ['Project Code', 'Project Name', 'Stage', '預計項目 (Planned)', '預計類別', ...dates.map(d => formatDateKey(d)), 'Total Hours', '工作類型 (Work Types)', 'Weekly Comments']; const tsRows = [tsHeader];
-      const tsCatMap = getCategorizedActivity();
+      // Weekly Timesheet 改為逐筆明細、不加總：每一筆紀錄一列，只列工作時數、工作類型、Comment，不再有每日欄位加總、Total Hours 或整週工作類型彙總
+      const tsHeader = ['Project Code', 'Project Name', '日期 (Date)', '工作時數 (Hours)', '工作類型 (Work Types)', 'Comment']; const tsRows = [tsHeader];
       projects.forEach(proj => {
-        let totalMins = 0; let comments = [];
-        const dayCells = dates.map(d => { const dKey = formatDateKey(d); const entry = timeLogs[proj.id+'_'+dKey] || { hours: 0, minutes: 0, comment: '' }; const mins = (entry.hours || 0) * 60 + (entry.minutes || 0); totalMins += mins; if (entry.comment) comments.push('['+(d.getMonth() + 1)+'/'+d.getDate()+'] '+entry.comment); return Number((mins / 60).toFixed(2)); });
-        const full = proj.code + ' - ' + proj.name;
-        const cats = tsCatMap[full] ? workTypeLabels(Array.from(tsCatMap[full].cats)).join('、') : '';
-        const isPl2 = !!plannedMapEx[full]; const plCats2 = isPl2 ? plannedCategoryLabels(plannedMapEx[full].cats).join('、') : '';
-        tsRows.push([proj.code, proj.name, getProjectStageText(proj.id), isPl2 ? '預計' : '', plCats2, ...dayCells, Number((totalMins / 60).toFixed(2)), cats, comments.join(' ; ')]);
+        dates.forEach(d => {
+          const dKey = formatDateKey(d);
+          const entry = timeLogs[proj.id+'_'+dKey];
+          if (!entry) return;
+          const mins = (entry.hours || 0) * 60 + (entry.minutes || 0);
+          const comment = (entry.comment || '').trim();
+          const entryCats = getEntryCategories(entry);
+          const typesText = workTypeLabels(entryCats).join('、');
+          if (mins <= 0 && !comment && !typesText) return;
+          tsRows.push([proj.code, proj.name, dKey, formatDuration(mins), typesText, comment]);
+        });
       });
-      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, { wch: 18 }, { wch: 14 }, { wch: 26 }, ...Array(7).fill({ wch: 13 }), { wch: 14 }, { wch: 30 }, { wch: 50 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
+      if (tsRows.length === 1) tsRows.push(['（本週尚無工時紀錄）', '', '', '', '', '']);
+      const wsTimesheet = XLSX.utils.aoa_to_sheet(tsRows); wsTimesheet['!cols'] = [{ wch: 15 }, { wch: 22 }, { wch: 13 }, { wch: 14 }, { wch: 30 }, { wch: 60 }]; XLSX.utils.book_append_sheet(wb, wsTimesheet, 'Weekly Timesheet');
       XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
     }
     function renderAll() { ensureCarryForward(); syncAutoTracking(); renderGrid(); renderReportForm(); renderPreview(); }
