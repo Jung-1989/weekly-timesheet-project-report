@@ -76,7 +76,7 @@
           <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
           <h2 class="font-semibold text-slate-800">每週專案工時與備註紀錄 (Weekly Timesheet)</h2>
         </div>
-        <div class="text-xs text-slate-500">每個專案可在 Stage 欄勾選本週階段（EVT / DVT / PVT / MP，可複選，工時彈窗內也可同步勾選）；點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入；上週週報「下週」欄填的專案，切換到本週後會自動變成本週清單，並在 Timesheet 標示為「預計項目」；<span class="text-amber-700 font-semibold">反向連動：</span>在下週的 Timesheet 點專案旁的「標為預計／預計設定」，或在工時彈窗勾選「標示為預計項目」，儲存後會回寫到上一週週報對應清單的「下週」欄位；<span class="text-blue-700 font-semibold">每列專案全選工作日：</span>每個專案列都有自己的「全選工作日」，勾一次只選那個專案本週週一至週五的格子（週六、週日不含），不會選到其他專案；選好後再按上方「批次填寫已選格子」一次填入相同工時，不用一格一格點；也可同時勾多個專案的全選一起批次填寫，或點每格左上角的方框個別勾選／取消。</div>
+        <div class="text-xs text-slate-500">每個專案可在 Stage 欄勾選本週階段（EVT / DVT / PVT / MP，可複選，工時彈窗內也可同步勾選）；點擊格子中的 <span class="text-blue-600 font-bold">+</span> 填寫工時：彈窗可選工作類型（PR / BOM / Sample / 持續追蹤物料），備註寫到對應關鍵字也會自動帶入下方清單；「持續追蹤」清單只在有填持續追蹤物料時才連動，一般工時不會帶入；上週週報「下週」欄填的專案，切換到本週後會自動變成本週清單，並在 Timesheet 標示為「預計項目」；<span class="text-amber-700 font-semibold">反向連動：</span>在下週的 Timesheet 點專案旁的「標為預計／預計設定」，或在工時彈窗勾選「標示為預計項目」，儲存後會回寫到上一週週報對應清單的「下週」欄位；<span class="text-blue-700 font-semibold">每列專案全選工作日：</span>每個專案列都有自己的「全選工作日」，勾一次只選那個專案本週週一至週五的格子（週六、週日不含），不會選到其他專案；選好後再按上方「批次填寫已選格子」一次填入相同工時，不用一格一格點；也可同時勾多個專案的全選一起批次填寫，或點每格左上角的方框個別勾選／取消；<span class="text-violet-700 font-semibold">每日加總：</span>表頭日期下方顯示當天全部專案工時合計，工作日以 8 小時為基準，剛好 8H 顯示綠色勾選、超過顯示紫色「+ 加班時數」、未滿顯示琥珀色「- 差額」，週末有工時以紫色「+」標示；最右 Total 欄表頭另顯示本週加總。</div>
       </div>
       <div id="plannedBanner" class="px-4 md:px-6 pt-3 hidden"></div>
       <div id="selectionBar" class="px-4 md:px-6 pt-3 hidden"></div>
@@ -719,6 +719,23 @@
       const h = Math.floor(totalMins / 60); const m = totalMins % 60;
       return h + 'H ' + String(m).padStart(2, '0') + 'M';
     }
+    // 每日加總（表頭）：以工作日 8 小時為基準，格式如圖檔（0M / 8H 0M / +30M / +2H 30M）
+    const DAILY_TARGET_MINS = 8 * 60;
+    function formatMinsShort(totalMins) {
+      const h = Math.floor(totalMins / 60); const m = totalMins % 60;
+      return h > 0 ? (h + 'H ' + m + 'M') : (m + 'M');
+    }
+    function getDailyTotals(dates) {
+      return dates.map(function(d){
+        const dKey = formatDateKey(d);
+        let sum = 0;
+        projects.forEach(function(proj){
+          const entry = timeLogs[proj.id + '_' + dKey];
+          if (entry) sum += (entry.hours || 0) * 60 + (entry.minutes || 0);
+        });
+        return sum;
+      });
+    }
     function getTimesheetActivity() {
       const dates = getWeekDates();
       const activity = [];
@@ -895,14 +912,36 @@
       for (let i = 0; i < 7; i++) { const d = new Date(currentWeekStart); d.setDate(d.getDate() + i); dates.push(d); }
       document.getElementById('weekRangeLabel').innerText =
         (dates[0].getMonth() + 1)+'/'+dates[0].getDate()+' - '+(dates[6].getMonth() + 1)+'/'+dates[6].getDate()+' ('+dates[0].getFullYear()+')';
-      let headerHTML = '<th class="py-3.5 px-5 text-left w-56 text-slate-600 font-bold">Project Code & Name</th><th class="py-3.5 px-2 text-center w-44 text-slate-600 font-bold">Stage</th>';
+      // 每日加總：表頭顯示當天全部專案工時合計；工作日以 8H 為基準（剛好 8H 綠色勾選、超過紫色 +加班、未滿琥珀色 -差額），週末有工時以紫色 +標示
+      const dailyTotals = getDailyTotals(dates);
+      const weekTotalMins = dailyTotals.reduce(function(s, v){ return s + v; }, 0);
+      let headerHTML = '<th class="py-3.5 px-5 text-left w-56 text-slate-600 font-bold align-top">Project Code & Name<span class="block text-[10px] font-medium text-slate-400 mt-1">表頭為每日全部專案加總</span></th><th class="py-3.5 px-2 text-center w-44 text-slate-600 font-bold align-top">Stage</th>';
       dates.forEach((d, idx) => {
         const dKey = formatDateKey(d);
         const isToday = dKey === todayKey;
-        const wkTag = isWeekdayIndex(idx) ? ' <span class="block text-[9px] font-semibold text-blue-500 mt-0.5">工作日</span>' : '';
-        headerHTML += '<th class="py-3 px-2 text-center"><span class="inline-block px-2.5 py-1 rounded-md '+(isToday ? 'bg-slate-700 text-white font-bold' : 'text-slate-600')+'">'+daysOfWeek[idx]+' '+d.getDate()+'</span>'+wkTag+'</th>';
+        const isWeekday = isWeekdayIndex(idx);
+        const dayMins = dailyTotals[idx];
+        const diff = dayMins - DAILY_TARGET_MINS;
+        let badge = '<span class="block h-5"></span>';
+        if (isWeekday && diff === 0) {
+          badge = '<span class="inline-flex items-center justify-center w-5 h-5 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-600 text-[11px] font-bold leading-none" title="剛好 8 小時">✓</span>';
+        } else if (diff > 0 || (!isWeekday && dayMins > 0)) {
+          const overMins = isWeekday ? diff : dayMins;
+          badge = '<span class="inline-block text-[10px] font-bold bg-violet-100 text-violet-700 rounded-full px-2 py-0.5 whitespace-nowrap" title="'+(isWeekday ? '超過 8 小時' : '週末工時')+'">+ '+formatMinsShort(overMins)+'</span>';
+        } else if (isWeekday && dayMins > 0 && diff < 0) {
+          badge = '<span class="inline-block text-[10px] font-bold bg-amber-100 text-amber-700 rounded-full px-2 py-0.5 whitespace-nowrap" title="未滿 8 小時，尚差 '+formatMinsShort(-diff)+'">- '+formatMinsShort(-diff)+'</span>';
+        }
+        const totalCls = dayMins > 0 ? 'text-slate-800' : 'text-slate-400';
+        // 日期下方保留「工作日」三個字（週一至週五），維持原本藍字、不反黃；週末留同高空白維持對齊
+        const workdayLabel = isWeekday
+          ? '<span class="block mt-0.5"><span class="inline-block text-[11px] leading-4 px-1 rounded-sm text-blue-600 font-medium">工作日</span></span>'
+          : '<span class="block mt-0.5 h-4" aria-hidden="true"></span>';
+        headerHTML += '<th class="py-2.5 px-2 text-center align-top '+(isWeekday ? '' : 'bg-slate-50/80')+'"><span class="inline-block px-2.5 py-1 rounded-md '+(isToday ? 'bg-slate-700 text-white font-bold' : (isWeekday ? 'text-slate-600' : 'text-slate-400'))+'">'+daysOfWeek[idx]+' '+d.getDate()+'</span>'
+          + workdayLabel
+          + '<span class="block text-[13px] font-bold '+totalCls+' mt-0.5" title="當日全部專案加總">'+formatMinsShort(dayMins)+'</span>'
+          + '<span class="block mt-1">'+badge+'</span></th>';
       });
-      headerHTML += '<th class="py-3 px-4 text-center w-24 text-slate-600 font-bold">Total</th>';
+      headerHTML += '<th class="py-2.5 px-4 text-center w-24 align-top"><span class="block text-slate-600 font-bold">Total</span><span class="block text-[13px] font-bold '+(weekTotalMins > 0 ? 'text-slate-800' : 'text-slate-400')+' mt-0.5" title="本週全部專案加總">'+formatMinsShort(weekTotalMins)+'</span><span class="block text-[10px] font-medium text-slate-400 mt-1">本週加總</span></th>';
       document.getElementById('gridHeader').innerHTML = headerHTML;
       // 全選改為每列專案各有一個：只選該專案的週一至週五，見下方每列專案名稱欄的 row-select-all（不再有表頭全域全選）
       // 已選格子操作列：批次填寫 / 清除選取
