@@ -104,15 +104,6 @@
           <div id="dynamicListSections" class="space-y-4"></div>
           <div class="border border-slate-200 rounded-lg p-4 space-y-2">
             <label class="block text-sm font-semibold text-slate-700">
-              • Material Shortage
-              <span class="block text-xs font-normal text-slate-400">填寫要求: Project code & Project name: 列出有問題物料的料號及零件名稱 (ex. WiFi IC, CPU, connector…)</span>
-            </label>
-            <textarea id="field_shortage" rows="2" oninput="saveReportField('shortage', this.value)"
-              placeholder="例如：N968 - Polaris: 12-3456-00 (WiFi IC) 缺料確認中..."
-              class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
-          </div>
-          <div class="border border-slate-200 rounded-lg p-4 space-y-2">
-            <label class="block text-sm font-semibold text-slate-700">
               • Royalty Fee
               <span class="block text-xs font-normal text-slate-400">包含 Report or Payment (MPR or MPY)</span>
             </label>
@@ -127,9 +118,12 @@
             <span class="block text-xs font-normal text-slate-500 mt-0.5">填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 造成的影響</span>
           </h3>
           <div class="border border-slate-200 rounded-lg p-4 space-y-2">
-            <label class="block text-sm font-semibold text-slate-700">• NPI Projects</label>
-            <textarea id="field_npi" rows="3" oninput="saveReportField('npi', this.value)"
-              placeholder="例如：N968 - Polaris: Main Board Connector 交期延遲 (ETD 12/20)，影響 EVT 試產排程延後 3 天。"
+            <label class="block text-sm font-semibold text-slate-700">
+              • NPI Projects-Material Shortage
+              <span class="block text-xs font-normal text-slate-400">填寫要求: Project code & Project name: 列出有問題物料的料號及零件名稱 (ex. WiFi IC, CPU, connector…)，問題物料陳述 (是否有交期回覆 ETA/ETD)，造成的影響</span>
+            </label>
+            <textarea id="field_npiShortage" rows="3" oninput="saveReportField('npiShortage', this.value)"
+              placeholder="例如：N968 - Polaris: 12-3456-00 (WiFi IC) 缺料確認中，Main Board Connector 交期延遲 (ETD 12/20)，影響 EVT 試產排程延後 3 天。"
               class="w-full text-sm border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"></textarea>
           </div>
           <div class="border border-slate-200 rounded-lg p-4 space-y-2">
@@ -468,6 +462,44 @@
       saveAll(); renderGrid(); renderReportForm();
       showToast('Stage 已更新：' + (getProjectStageText(projId) || '未勾選'));
     }
+    // Material Shortage 與 NPI Projects 合併為 NPI Projects-Material Shortage：
+    // 舊資料（shortage / npi）首次載入時自動合併到 npiShortage，兩邊都有內容時以換行保留，不遺失、不重複合併。
+    function mergeReportFieldText(a, b) {
+      const x = String(a || '').trim();
+      const y = String(b || '').trim();
+      if (!x) return y;
+      if (!y || x === y) return x;
+      return x + '\n' + y;
+    }
+    function migrateNpiShortageReport(r) {
+      if (!r || typeof r !== 'object') return false;
+      if (r._npiShortageMerged) {
+        if (r.npiShortage == null) r.npiShortage = '';
+        return false;
+      }
+      const existing = String(r.npiShortage || '').trim();
+      const mergedOld = mergeReportFieldText(r.shortage, r.npi);
+      let combined = existing;
+      if (mergedOld) {
+        if (!combined) combined = mergedOld;
+        else if (combined.indexOf(mergedOld) === -1) combined = combined + '\n' + mergedOld;
+      }
+      r.npiShortage = combined;
+      r.shortage = '';
+      r.npi = '';
+      r._npiShortageMerged = true;
+      return true;
+    }
+    function migrateAllNpiShortage() {
+      let changed = false;
+      Object.keys(weeklyReports || {}).forEach(function(k){
+        if (migrateNpiShortageReport(weeklyReports[k])) changed = true;
+      });
+      if (changed) {
+        try { localStorage.setItem('webhub_reports', JSON.stringify(weeklyReports)); } catch(e){}
+      }
+      return changed;
+    }
     function getCurrentReport() {
       const wk = getWeekKey();
       if (!weeklyReports[wk]) {
@@ -479,7 +511,7 @@
           trackingAutoExcluded: [],
           prAutoExcluded: [], bomAutoExcluded: [], sampleAutoExcluded: [], trackingAutoExcluded: [],
           prCarriedExcluded: [], bomCarriedExcluded: [], sampleCarriedExcluded: [], trackingCarriedExcluded: [],
-          shortage: '', royalty: '', npi: '', newsku: ''
+          royalty: '', npiShortage: '', _npiShortageMerged: true, newsku: ''
         };
       }
       const r = weeklyReports[wk];
@@ -502,6 +534,7 @@
           }
         });
       });
+      migrateNpiShortageReport(r);
       return r;
     }
     function getPrevWeekKey() {
@@ -558,7 +591,7 @@
         bom: { thisWeek: [], nextWeek: [] }, tracking: { thisWeek: [], nextWeek: [] },
         trackingAutoExcluded: [], prAutoExcluded: [], bomAutoExcluded: [], sampleAutoExcluded: [],
         prCarriedExcluded: [], bomCarriedExcluded: [], sampleCarriedExcluded: [], trackingCarriedExcluded: [],
-        shortage: '', royalty: '', npi: '', newsku: ''
+        royalty: '', npiShortage: '', _npiShortageMerged: true, newsku: ''
       };
     }
     function ensureReportByKey(wk) {
@@ -571,8 +604,9 @@
         const ek = k + 'AutoExcluded'; if (!Array.isArray(r[ek])) r[ek] = [];
         const ck = k + 'CarriedExcluded'; if (!Array.isArray(r[ck])) r[ck] = [];
       });
-      if (r.shortage == null) r.shortage = ''; if (r.royalty == null) r.royalty = '';
-      if (r.npi == null) r.npi = ''; if (r.newsku == null) r.newsku = '';
+      if (r.royalty == null) r.royalty = '';
+      if (r.newsku == null) r.newsku = '';
+      migrateNpiShortageReport(r);
       return r;
     }
     function weekRangeLabelFor(startDate) {
@@ -1039,9 +1073,8 @@
         sectionDiv.innerHTML = '<div><div class="text-sm font-semibold text-slate-700">• '+cat.title+'</div><div class="text-xs text-slate-400">('+cat.hint+')</div>'+autoNote+carryNote+'</div><div class="grid grid-cols-1 md:grid-cols-2 gap-4">'+renderSubList(cat.key, 'thisWeek', '本週：', report[cat.key].thisWeek)+renderSubList(cat.key, 'nextWeek', '下週：（下週會自動帶入）', report[cat.key].nextWeek)+'</div>';
         container.appendChild(sectionDiv);
       });
-      document.getElementById('field_shortage').value = report.shortage || '';
       document.getElementById('field_royalty').value = report.royalty || '';
-      document.getElementById('field_npi').value = report.npi || '';
+      document.getElementById('field_npiShortage').value = report.npiShortage || '';
       document.getElementById('field_newsku').value = report.newsku || '';
       if (window.lucide) lucide.createIcons();
     }
@@ -1123,7 +1156,7 @@
     function formatListItemsNext(items) { if (!items || items.length === 0) return ' 無'; return '\n' + items.map(i => '  - '+(i.project || '(未選專案)')+(i.stage ? '，'+i.stage : '')+(i.project ? '（下週預計，下週會自動帶入本週清單並在 Timesheet 標預計）' : '')).join('\n'); }
     function generateReportText() {
       const r = getCurrentReport();
-      return generateOverviewText()+'\n\n----------------------------------------\n\nProject & Operation Summary\n• Create PR的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.pr.thisWeek)+'\n下週：'+formatListItemsNext(r.pr.nextWeek)+'\n\n• Sample處理的專案清單 (含 Support Project)：(填寫要求: Project code & Project name，Stage；Support sample 的 Stage 為 Support)\n本週：'+formatListItems(r.sample.thisWeek)+'\n下週：'+formatListItemsNext(r.sample.nextWeek)+'\n\n• 建BOM 的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.bom.thisWeek)+'\n下週：'+formatListItemsNext(r.bom.nextWeek)+'\n\n• 持續追蹤物料準備及時程的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.tracking.thisWeek)+'\n下週：'+formatListItemsNext(r.tracking.nextWeek)+'\n\n• Material Shortage ：(填寫要求: Project code & Project name:列出有問題物料的料號及零件名稱(ex. WiFi IC, CPU, connector… )\n'+(r.shortage || '無')+'\n\n• Royalty Fee : 包含Report or Payment (MPR or MPY)\n'+(r.royalty || '無')+'\n\nProject Highlights\n(分成NPI or New SKU兩類，填寫要求: Project code & Project name: 問題物料陳述(是否有交期回覆_ETA/ETD), 照成的影響)\n• NPI Projects\n'+(r.npi || '無')+'\n\n• New SKU or EOL control run Projects\n'+(r.newsku || '無');
+      return generateOverviewText()+'\n\n----------------------------------------\n\nProject & Operation Summary\n• Create PR的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.pr.thisWeek)+'\n下週：'+formatListItemsNext(r.pr.nextWeek)+'\n\n• Sample處理的專案清單 (含 Support Project)：(填寫要求: Project code & Project name，Stage；Support sample 的 Stage 為 Support)\n本週：'+formatListItems(r.sample.thisWeek)+'\n下週：'+formatListItemsNext(r.sample.nextWeek)+'\n\n• 建BOM 的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.bom.thisWeek)+'\n下週：'+formatListItemsNext(r.bom.nextWeek)+'\n\n• 持續追蹤物料準備及時程的專案清單：(填寫要求: Project code & Project name，Stage)\n本週：'+formatListItems(r.tracking.thisWeek)+'\n下週：'+formatListItemsNext(r.tracking.nextWeek)+'\n\n• Royalty Fee : 包含Report or Payment (MPR or MPY)\n'+(r.royalty || '無')+'\n\nProject Highlights\n(分成NPI or New SKU兩類，填寫要求: Project code & Project name: 列出有問題物料的料號及零件名稱，問題物料陳述(是否有交期回覆_ETA/ETD), 造成的影響)\n• NPI Projects-Material Shortage\n'+(r.npiShortage || '無')+'\n\n• New SKU or EOL control run Projects\n'+(r.newsku || '無');
     }
     function previewItemsHTML(items) {
       if (!items || items.length === 0) return '<div class="preview-item">無</div>';
@@ -1157,10 +1190,9 @@
         h += previewBlockHTML('this', r[c.key].thisWeek);
         h += previewBlockHTML('next', r[c.key].nextWeek);
       });
-      h += '<div class="preview-cat-title">• Material Shortage ：(填寫要求: Project code &amp; Project name:列出有問題物料的料號及零件名稱)</div>' + plainBlockHTML(r.shortage);
       h += '<div class="preview-cat-title">• Royalty Fee : 包含Report or Payment (MPR or MPY)</div>' + plainBlockHTML(r.royalty);
       h += '<div class="font-bold text-slate-100 mt-4">Project Highlights</div>';
-      h += '<div class="preview-cat-title">• NPI Projects</div>' + plainBlockHTML(r.npi);
+      h += '<div class="preview-cat-title">• NPI Projects-Material Shortage</div>' + plainBlockHTML(r.npiShortage);
       h += '<div class="preview-cat-title">• New SKU or EOL control run Projects</div>' + plainBlockHTML(r.newsku);
       return h;
     }
@@ -1440,9 +1472,8 @@
         ['Project & Operation Summary', '建BOM 的專案清單', '下週', formatListForExcel(r.bom.nextWeek)],
         ['Project & Operation Summary', '持續追蹤物料準備及時程的專案清單', '本週', formatListForExcel(r.tracking.thisWeek)],
         ['Project & Operation Summary', '持續追蹤物料準備及時程的專案清單', '下週', formatListForExcel(r.tracking.nextWeek)],
-        ['Project & Operation Summary', 'Material Shortage', '本週狀態', r.shortage || '無'],
         ['Project & Operation Summary', 'Royalty Fee (MPR / MPY)', '本週狀態', r.royalty || '無'],
-        ['Project Highlights', 'NPI Projects', 'Issue / ETA / Impact', r.npi || '無'],
+        ['Project Highlights', 'NPI Projects-Material Shortage', 'Issue / ETA / Impact', r.npiShortage || '無'],
         ['Project Highlights', 'New SKU or EOL control run Projects', 'Issue / ETA / Impact', r.newsku || '無']
       ];
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows); wsSummary['!cols'] = [{ wch: 28 }, { wch: 34 }, { wch: 18 }, { wch: 65 }]; XLSX.utils.book_append_sheet(wb, wsSummary, 'Weekly Report Summary');
@@ -1482,6 +1513,7 @@
       XLSX.writeFile(wb, 'Weekly_Report_'+wk+'.xlsx');
     }
     function renderAll() { ensureCarryForward(); syncAutoTracking(); renderGrid(); renderReportForm(); renderPreview(); }
+    migrateAllNpiShortage();
     renderAll();
   </script>
 </body>
